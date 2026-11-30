@@ -10,7 +10,7 @@
 </head>
 <body class="station-page">
   <header class="site-header station-topbar">
-    <a href="/" class="brand">吸塑报价工作台</a>
+    <a href="/" class="brand" aria-label="吸塑报价工作台首页"><span class="station-brand-mark" aria-hidden="true"></span><span class="station-brand-name">吸塑报价工作台</span></a>
     <nav class="workbench-nav station-nav" aria-label="报价工作台">
       <a href="/">普通吸塑报价</a>
       <a href="/station" aria-current="page">工位机报价</a>
@@ -23,7 +23,7 @@
       <p>适用普通未植绒片材</p>
     </div>
     <div class="station-workbench">
-      <form id="station-form" novalidate>
+      <form id="station-form" tabindex="-1" novalidate>
         <section class="station-card" aria-labelledby="station-material-title">
           <h2 id="station-material-title">规格与用料</h2>
           <fieldset class="station-methods">
@@ -68,7 +68,7 @@
           </div>
         </section>
         <section class="station-card" aria-labelledby="station-operation-title">
-          <h2 id="station-operation-title">产能</h2>
+          <h2 id="station-operation-title">订单与产能</h2>
           <div class="station-grid station-triple" id="station-capacity"></div>
         </section>
         <section class="station-card" aria-labelledby="station-costs-title">
@@ -80,7 +80,11 @@
         </section>
         <div class="station-submit">
           <p id="station-form-error" role="alert" hidden></p>
-          <button class="primary-button" type="submit">计算报价</button>
+          <div class="station-completion">
+            <label for="station-progress" id="station-progress-label">必填项</label>
+            <progress id="station-progress" value="0" max="1"></progress>
+          </div>
+          <button class="primary-button" type="submit">计算报价<span aria-hidden="true">→</span></button>
         </div>
       </form>
       <aside id="station-results" class="result-card station-results" aria-labelledby="station-quote-heading" tabindex="-1">
@@ -88,22 +92,34 @@
           <h2 id="station-quote-heading">整单报价</h2>
           <div class="station-price-pair">
             <div class="station-price">
-              <span>未税单价</span>
-              <div>¥ <strong id="station-untaxed">—</strong></div>
-              <small>元 / 件</small>
+              <span>未税单价 <small>元/件</small></span>
+              <strong id="station-untaxed">—</strong>
             </div>
             <div class="station-price station-taxed-price">
-              <span>含税单价</span>
-              <div>¥ <strong id="station-taxed">—</strong></div>
-              <small>元 / 件</small>
+              <span>含税单价 <small>元/件</small></span>
+              <strong id="station-taxed">—</strong>
             </div>
           </div>
+        </div>
+        <div class="station-order-summary">
           <dl class="station-totals">
+            <div id="station-order-row" hidden><dt>订单数量</dt><dd id="station-order-count"></dd></div>
             <div><dt>未税总额</dt><dd id="station-untaxed-total">¥ —</dd></div>
             <div class="station-total-emphasis"><dt>含税总额</dt><dd id="station-total">¥ —</dd></div>
           </dl>
-          <p id="station-message" role="status">填写资料后计算。</p>
+          <p id="station-message" role="status">填写必填项后，点击「计算报价」。</p>
         </div>
+        <section id="station-yield" class="station-results-section" aria-labelledby="station-yield-title" hidden>
+          <div class="station-yield-heading">
+            <h3 id="station-yield-title">材料利用</h3>
+            <span id="station-yield-percent"></span>
+          </div>
+          <div class="station-yield-bar" aria-hidden="true"><i></i></div>
+          <dl class="station-yield-key">
+            <div><dt>成品</dt><dd id="station-good-kg"></dd></div>
+            <div><dt>废料</dt><dd id="station-scrap-kg"></dd></div>
+          </dl>
+        </section>
         <div id="station-profit" class="station-results-section" hidden>
           <h3>客户售价测算</h3>
           <div id="station-profit-result"></div>
@@ -113,6 +129,7 @@
           <div id="station-cost-result"></div>
         </details>
         <div class="station-results-section station-copy" id="station-copy-actions" hidden>
+          <a href="#station-form" class="station-edit-link">修改参数</a>
           <button id="station-copy-quote" type="button" class="secondary-button">复制报价</button>
           <span id="station-copy-status" role="status"></span>
         </div>

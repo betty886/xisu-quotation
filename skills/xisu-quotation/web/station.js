@@ -15,6 +15,10 @@ const costDetails = document.getElementById('station-cost-details');
 const profitSection = document.getElementById('station-profit');
 const copyActions = document.getElementById('station-copy-actions');
 const copyStatus = document.getElementById('station-copy-status');
+const progress = document.getElementById('station-progress');
+const progressLabel = document.getElementById('station-progress-label');
+const orderRow = document.getElementById('station-order-row');
+const yieldSection = document.getElementById('station-yield');
 const formatAmount = new Intl.NumberFormat('zh-CN', {minimumFractionDigits:2, maximumFractionDigits:2});
 const formatDimension = new Intl.NumberFormat('zh-CN', {maximumFractionDigits:3, useGrouping:false});
 const money = value => '¥ ' + formatAmount.format(value);
@@ -23,49 +27,61 @@ let currentQuote = null;
 
 function addFields(id, specs) {
   const root = document.getElementById(id);
-  for (const [name, caption, group, placeholder] of specs) {
+  for (const [name, caption, unit, group, placeholder] of specs) {
     const label = document.createElement('label');
     label.className = 'field';
     if (group) label.dataset.group = group;
+    const title = document.createElement('span');
+    title.textContent = caption;
+    const entry = document.createElement('span');
+    entry.className = 'station-entry';
     const input = document.createElement('input');
     input.name = name;
-    input.inputMode = ['quantity', 'cavities', 'boxCapacity'].includes(name) ? 'numeric' : 'decimal';
+    input.inputMode = ['quantity', 'cavities', 'boxCapacity', 'layoutAlongLength', 'layoutAlongWidth'].includes(name) ? 'numeric' : 'decimal';
     input.autocomplete = 'off';
+    input.required = id !== 'station-extra' && name !== 'sellingPrice';
     if (placeholder) input.placeholder = placeholder;
-    label.append(caption, input);
+    entry.append(input);
+    if (unit) {
+      const suffix = document.createElement('span');
+      suffix.className = 'station-unit';
+      suffix.textContent = unit;
+      entry.append(suffix);
+    }
+    label.append(title, entry);
     root.append(label);
   }
 }
 addFields('station-production', [
-  ['cavities', '每模件数', 'cavities'],
-  ['sheetLengthMm', '拉片长（mm）', 'actual'], ['sheetWidthMm', '拉片宽（mm）', 'actual'],
-  ['thicknessMm', '原片厚度（mm）', 'sheet'], ['density', '原片比重（g/cm³）', 'sheet'],
-  ['pieceWeight', '成品单件克重（g）', 'weight'], ['yieldPercent', '成品率（%）', 'yield'],
-  ['pieceAreaCm2', '单件裁切投影面积（cm²）', 'projection'],
+  ['cavities', '每模件数', '件/模', 'cavities'],
+  ['sheetLengthMm', '拉片长', 'mm', 'actual'], ['sheetWidthMm', '拉片宽', 'mm', 'actual'],
+  ['thicknessMm', '原片厚度', 'mm', 'sheet'], ['density', '原片比重', 'g/cm³', 'sheet'],
+  ['pieceWeight', '成品单件克重', 'g', 'weight'], ['yieldPercent', '成品率', '%', 'yield'],
+  ['pieceAreaCm2', '单件裁切投影面积', 'cm²', 'projection'],
 ]);
 addFields('station-capacity', [
-  ['quantity', '订单数量（件）'], ['cycleSeconds', '生产节拍（秒/模）'], ['shiftHours', '每班有效工时（小时）'],
+  ['quantity', '订单数量', '件'], ['cycleSeconds', '生产节拍', '秒/模'], ['shiftHours', '每班有效工时', '小时'],
 ]);
 addFields('station-layout-size', [
-  ['productLengthMm', '单件外部长（mm）'], ['productWidthMm', '单件外部宽（mm）'],
-  ['gapMm', '产品间净距（mm）'], ['edgeMm', '模具每边留量（mm）'],
+  ['productLengthMm', '单件外部长', 'mm'], ['productWidthMm', '单件外部宽', 'mm'],
+  ['gapMm', '产品间净距', 'mm'], ['edgeMm', '模具每边留量', 'mm'],
 ]);
 addFields('station-layout-options', [
-  ['layoutAlongLength', '模具长向件数', 'layoutManual'], ['layoutAlongWidth', '模具宽向件数', 'layoutManual'],
-  ['preferredMoldLengthMm', '自定模具长度上限（mm）', 'layoutCustom'],
+  ['layoutAlongLength', '模具长向件数', '件', 'layoutManual'], ['layoutAlongWidth', '模具宽向件数', '件', 'layoutManual'],
+  ['preferredMoldLengthMm', '自定模具长度上限', 'mm', 'layoutCustom'],
 ]);
 addFields('station-costs', [
-  ['materialPrice', '原料价（元/kg）'], ['scrapPrice', '废料回收价（元/kg）', null, '无收入填 0'],
-  ['shiftCost', '生产费用（元/班）'], ['taxPercent', '税点（%）', null, '未税填 0'],
-  ['sellingPrice', '客户含税单价（元/件）', null, '选填，用于核算利润'],
+  ['materialPrice', '原料价', '元/kg'], ['scrapPrice', '废料回收价', '元/kg', null, '无收入填 0'],
+  ['shiftCost', '生产费用', '元/班'], ['taxPercent', '税点', '%', null, '未税填 0'],
+  ['sellingPrice', '客户含税单价', '元/件', null, '选填'],
 ]);
 const shiftBillingField = form.elements.shiftBilling.closest('label');
 shiftBillingField.parentElement.append(shiftBillingField);
 addFields('station-extra', [
-  ['loadingCost', '整单装运费（元）', null, '留空未计'],
-  ['boxCapacity', '每箱件数'], ['boxPrice', '纸箱价（元/箱）'],
-  ['moldCost', '整单模具费（元）'], ['otherCost', '整单其他费用（元）'],
-  ['targetProfit', '整单目标加价（元）', null, '留空计算保本价'],
+  ['loadingCost', '整单装运费', '元', null, '留空未计'],
+  ['boxCapacity', '每箱件数', '件'], ['boxPrice', '纸箱价', '元/箱'],
+  ['moldCost', '整单模具费', '元'], ['otherCost', '整单其他费用', '元'],
+  ['targetProfit', '整单目标加价', '元', null, '留空按保本价'],
 ]);
 
 function clearQuote(text) {
@@ -76,6 +92,8 @@ function clearQuote(text) {
   untaxedTotal.textContent = '¥ —';
   total.textContent = '¥ —';
   message.textContent = text;
+  orderRow.hidden = true;
+  yieldSection.hidden = true;
   costDetails.hidden = true;
   profitSection.hidden = true;
   copyActions.hidden = true;
@@ -97,6 +115,11 @@ function updateFields() {
   for (const field of form.querySelectorAll('input, select')) {
     field.disabled = !!field.closest('[hidden]');
   }
+  const required = Array.from(form.querySelectorAll('input:required:enabled'));
+  const filled = required.filter(input => input.value.trim() !== '').length;
+  progress.max = required.length;
+  progress.value = filled;
+  progressLabel.textContent = `必填项 ${filled} / ${required.length}`;
 }
 
 function orderInputs() {
@@ -120,6 +143,54 @@ function orderInputs() {
   return order;
 }
 
+function moldPlan(layout) {
+  const figure = document.createElement('figure');
+  figure.className = 'station-plan';
+  const canvas = document.createElement('canvas');
+  const width = 224, height = 148;
+  canvas.width = width * 2;
+  canvas.height = height * 2;
+  canvas.setAttribute('aria-hidden', 'true');
+  const ctx = canvas.getContext('2d');
+  const caption = document.createElement('figcaption');
+  caption.textContent = '模穴外廓示意 · 水平为长向';
+  figure.append(canvas, caption);
+  if (!ctx) return figure;
+  ctx.scale(2, 2);
+
+  const scale = Math.min((width - 18) / layout.moldLengthMm, (height - 14) / layout.moldWidthMm);
+  const moldW = layout.moldLengthMm * scale;
+  const moldH = layout.moldWidthMm * scale;
+  const x = (width - moldW) / 2;
+  const y = (height - moldH) / 2;
+  const edge = Number(form.elements.edgeMm.value) * scale;
+  const gap = Number(form.elements.gapMm.value) * scale;
+  const innerW = Math.max(0, moldW - 2 * edge);
+  const innerH = Math.max(0, moldH - 2 * edge);
+  ctx.fillStyle = '#fbfdff';
+  ctx.fillRect(x, y, moldW, moldH);
+  ctx.fillStyle = '#83b9eb';
+  ctx.fillRect(x + edge, y + edge, innerW, innerH);
+  ctx.fillStyle = '#fbfdff';
+  const pitchX = (innerW + gap) / layout.alongLength;
+  const pitchY = (innerH + gap) / layout.alongWidth;
+  // Gaps below display resolution blend into the occupied area.
+  if (pitchX >= 1) {
+    for (let col = 1; col < layout.alongLength; col++) {
+      ctx.fillRect(x + edge + col * pitchX - gap, y + edge, Math.max(0.55, gap), innerH);
+    }
+  }
+  if (pitchY >= 1) {
+    for (let row = 1; row < layout.alongWidth; row++) {
+      ctx.fillRect(x + edge, y + edge + row * pitchY - gap, innerW, Math.max(0.55, gap));
+    }
+  }
+  ctx.strokeStyle = '#2a5b8a';
+  ctx.lineWidth = 1.2;
+  ctx.strokeRect(x, y, moldW, moldH);
+  return figure;
+}
+
 function showLayout(layout, quote) {
   const size = (length, width) => `${formatDimension.format(length)} × ${formatDimension.format(width)} mm`;
   const geometry = layout || quote;
@@ -130,20 +201,23 @@ function showLayout(layout, quote) {
   }
   items.push([layout ? '拉片尺寸' : '实际拉片', size(geometry.sheetLengthMm, geometry.sheetWidthMm)]);
   layoutResult.replaceChildren();
+  if (layout) layoutResult.append(moldPlan(layout));
+  const list = document.createElement('dl');
   for (const [label, value, description] of items) {
     const item = document.createElement('div');
-    const caption = document.createElement('span');
+    const caption = document.createElement('dt');
     caption.textContent = label;
-    const amount = document.createElement('strong');
+    const amount = document.createElement('dd');
     amount.textContent = value;
     item.append(caption, amount);
     if (description) {
       const note = document.createElement('small');
       note.textContent = description;
-      item.append(note);
+      amount.append(note);
     }
-    layoutResult.append(item);
+    list.append(item);
   }
+  layoutResult.append(list);
   layoutResult.hidden = false;
 }
 
@@ -184,7 +258,7 @@ async function calculate(endpoint, order) {
 form.addEventListener('input', event => {
   revision++;
   updateFields();
-  clearQuote('填写资料后计算。');
+  clearQuote('填写必填项后，点击「计算报价」。');
   feedback(formError);
   if (event.target.closest('.station-layout-controls') ||
     ['sourceMode', 'sheetLengthMm', 'sheetWidthMm', 'cavities'].includes(event.target.name)) {
@@ -224,7 +298,14 @@ form.addEventListener('submit', async event => {
     taxed.textContent = quote.taxedUnitPrice.toFixed(4);
     untaxedTotal.textContent = money(quote.untaxedTotal);
     total.textContent = money(quote.taxedTotal);
-    message.textContent = `预计投料 ${quote.inputKg.toFixed(2)} kg，成品率 ${quote.yieldPercent.toFixed(2)}%。` +
+    document.getElementById('station-order-count').textContent = `${quote.quantity.toLocaleString('zh-CN')} 件`;
+    orderRow.hidden = false;
+    document.getElementById('station-yield-percent').textContent = `成品率 ${formatDimension.format(quote.yieldPercent)}%`;
+    document.getElementById('station-good-kg').textContent = `${(quote.inputKg - quote.scrapKg).toFixed(2)} kg`;
+    document.getElementById('station-scrap-kg').textContent = `${quote.scrapKg.toFixed(2)} kg`;
+    yieldSection.style.setProperty('--good-share', quote.yieldPercent + '%');
+    yieldSection.hidden = false;
+    message.textContent = `预计投料 ${quote.inputKg.toFixed(2)} kg。` +
       (quote.loadingIncluded ? '' : '未计装运费。');
     if (quote.layout || quote.sheetSource === 'actual') showLayout(quote.layout, quote);
     const costs = quote.costs;
