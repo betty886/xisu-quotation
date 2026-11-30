@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const {quoteWithFlockWeight} = require('./quote.cjs');
-const {quoteStation, StationInputError} = require('./station-quote.cjs');
+const {quoteStation, previewStationMaterial, StationInputError} = require('./station-quote.cjs');
 const {estimate: estimateStationLayout} = require('./station-layout.cjs');
 const root = path.resolve(__dirname, '..');
 const web = path.join(root, 'web');
@@ -176,7 +176,7 @@ function createServer({configPath=parameterFile, password=process.env.QUOTE_PASS
         throw new RequestError('请先输入内部口令。',undefined,401);
       }
       if(req.method==='GET'&&pathname==='/api/options')return sendJson(res,200,{variants:variants(loadConfig(configPath))});
-      if(req.method==='POST'&&(pathname==='/api/quote'||pathname==='/api/station-quote'||pathname==='/api/station-layout')){
+      if(req.method==='POST'&&['/api/quote','/api/station-quote','/api/station-layout','/api/station-material'].includes(pathname)){
         if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']||''))throw new RequestError('请提交JSON格式。',undefined,415);
         const body=await readJson(req);
         if(pathname==='/api/station-layout'){
@@ -185,7 +185,8 @@ function createServer({configPath=parameterFile, password=process.env.QUOTE_PASS
           try{layout=estimateStationLayout(body);}catch(error){throw new StationInputError(error.message);}
           return sendJson(res,200,layout);
         }
-        if(pathname==='/api/station-quote')return sendJson(res,200,quoteStation(body));
+        if(pathname==='/api/station-material')return sendJson(res,200,previewStationMaterial(body,loadConfig(configPath)));
+        if(pathname==='/api/station-quote')return sendJson(res,200,quoteStation(body,loadConfig(configPath)));
         return sendJson(res,200,await calculate(body,loadConfig(configPath)));
       }
       if(req.method!=='GET' && req.method!=='HEAD')throw new RequestError('请求方式不受支持。',undefined,405);

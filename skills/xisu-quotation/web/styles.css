@@ -305,6 +305,21 @@ dialog{border:1px solid var(--line);border-radius:16px;padding:28px;max-width:66
 .station-results-section.station-disclosure { padding-block: 5px; }
 .station-copy { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .station-copy .secondary-button { flex: 1; }
+.station-copy .secondary-button:disabled { color: #607080; background: #f1f3f5; border-color: #d4dce3; cursor: default; }
+#station-offer-summary { flex-basis: 100%; margin: 0; color: var(--station-dark); font-size: 13px; }
+#station-copy-status { white-space: pre-line; overflow-wrap: anywhere; }
+.station-draft-tools { margin-left: auto; display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
+.station-draft-tools .text-button { margin: 0; padding: 4px 8px; min-height: 34px; font-size: 13px; }
+.station-input-note, .station-inline-check { margin: 10px 0 0; padding: 8px 10px; background: #eef4f9; border-left: 3px solid #7395b8; font-size: 13px; line-height: 1.55; }
+.station-input-note[data-error] { color: var(--error); }
+.station-inline-check { display: grid; gap: 6px; color: #4e3a1e; background: #fff7e8; border-color: #bc8536; }
+.station-inline-check div { display: flex; flex-wrap: wrap; gap: 8px; }
+.station-inline-check .secondary-button { min-height: 36px; background: #fff; }
+.station-weight-prices { width: 100%; margin: 14px 0 0; border-collapse: collapse; font-size: 12px; line-height: 1.6; color: #e4edf6; font-variant-numeric: tabular-nums; }
+.station-weight-prices th { font-weight: 500; }
+.station-weight-prices th, .station-weight-prices td { text-align: right; padding: 2px 0; overflow-wrap: anywhere; }
+.station-weight-prices th:first-child { text-align: left; }
+.station-weight-prices thead { border-top: 1px solid #59718a; color: #c2d2e2; }
 .station-edit-link { display: none; }
 #station-copy-status { color: var(--muted); font-size: 12px; }
 #station-copy-status:empty { display: none; }
@@ -337,6 +352,7 @@ dialog{border:1px solid var(--line);border-radius:16px;padding:28px;max-width:66
   .station-topbar .station-nav a { min-height: 44px; font-size: 13px; }
   .station-title { gap: 5px 10px; }
   .station-title p { font-size: 12px; }
+  .station-draft-tools { margin-left: 0; justify-content: space-between; width: 100%; }
   .station-card, .station-order-summary, .station-results-section { padding-inline: 14px; }
   .station-price-main { padding: 18px 16px; }
   .station-price strong { font-size: clamp(26px,8vw,38px); }

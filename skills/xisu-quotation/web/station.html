@@ -21,6 +21,7 @@
     <div class="station-title">
       <h1>工位机报价</h1>
       <p>适用普通未植绒片材</p>
+      <div class="station-draft-tools"><span id="station-draft-status"></span><button id="station-new" class="text-button" type="button">新建报价</button></div>
     </div>
     <div class="station-workbench">
       <form id="station-form" tabindex="-1" novalidate>
@@ -66,6 +67,12 @@
               <option value="measured">实测单件克重</option><option value="projection">产品裁切投影面积</option><option value="provided">直接填写成品率</option>
             </select></label>
           </div>
+          <div class="station-inline-check" id="station-yield-check" hidden>
+            <strong>这次采用哪个成品率？</strong>
+            <div><button type="button" id="station-keep-percent" class="secondary-button"></button>
+              <button type="button" id="station-use-ratio" class="secondary-button"></button></div>
+            <span id="station-yield-estimate" role="status"></span>
+          </div>
         </section>
         <section class="station-card" aria-labelledby="station-operation-title">
           <h2 id="station-operation-title">订单与产能</h2>
@@ -74,9 +81,13 @@
         <section class="station-card" aria-labelledby="station-costs-title">
           <h2 id="station-costs-title">费用与税点</h2>
           <div class="station-grid station-triple" id="station-costs">
-            <label class="field">班费计法<select name="shiftBilling"><option value="prorated">按工时分摊</option><option value="whole">按整班计</option></select></label>
+            <label class="field">采购材料<select name="materialChoice"><option value="">手填实际采购价</option></select></label>
           </div>
-          <details class="station-disclosure"><summary>装运、纸箱、模具与加价</summary><div class="station-grid station-triple" id="station-extra"></div></details>
+          <p id="station-material-hint" class="station-input-note" role="status" hidden></p>
+          <details class="station-disclosure"><summary>装运、纸箱、模具与目标净利</summary><div class="station-grid station-triple" id="station-extra">
+            <label class="field">班费计法<select name="shiftBilling"><option value="prorated">按工时分摊</option><option value="whole">按整班计</option></select></label>
+            <label class="field">目标净利口径<select name="profitMode"><option value="order">按整单</option><option value="shift">按计费班次</option></select></label>
+          </div></details>
         </section>
         <div class="station-submit">
           <p id="station-form-error" role="alert" hidden></p>
@@ -100,10 +111,15 @@
               <strong id="station-taxed">—</strong>
             </div>
           </div>
+          <table class="station-weight-prices" id="station-weight-prices" aria-label="按成品重量折算的内部单价" hidden>
+            <thead><tr><th>按成品重量折算</th><th>未税</th><th>含税</th></tr></thead>
+            <tbody><tr><th>元/公斤</th><td></td><td></td></tr><tr><th>元/克</th><td></td><td></td></tr></tbody>
+          </table>
         </div>
         <div class="station-order-summary">
           <dl class="station-totals">
-            <div id="station-order-row" hidden><dt>订单数量</dt><dd id="station-order-count"></dd></div>
+            <div id="station-order-row" hidden><dt>交货数量</dt><dd id="station-order-count"></dd></div>
+            <div id="station-run-row" hidden><dt>实际生产</dt><dd id="station-run-count"></dd></div>
             <div><dt>未税总额</dt><dd id="station-untaxed-total">¥ —</dd></div>
             <div class="station-total-emphasis"><dt>含税总额</dt><dd id="station-total">¥ —</dd></div>
           </dl>
@@ -121,7 +137,7 @@
           </dl>
         </section>
         <div id="station-profit" class="station-results-section" hidden>
-          <h3>客户售价测算</h3>
+          <h3>按客户出价测算利润</h3>
           <div id="station-profit-result"></div>
         </div>
         <details id="station-cost-details" class="station-results-section station-disclosure" hidden>
@@ -129,8 +145,9 @@
           <div id="station-cost-result"></div>
         </details>
         <div class="station-results-section station-copy" id="station-copy-actions" hidden>
+          <p id="station-offer-summary"></p>
           <a href="#station-form" class="station-edit-link">修改参数</a>
-          <button id="station-copy-quote" type="button" class="secondary-button">复制报价</button>
+          <button id="station-copy-quote" type="button" class="secondary-button" disabled>复制对客报价</button>
           <span id="station-copy-status" role="status"></span>
         </div>
       </aside>

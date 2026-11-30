@@ -19,11 +19,26 @@ const progress = document.getElementById('station-progress');
 const progressLabel = document.getElementById('station-progress-label');
 const orderRow = document.getElementById('station-order-row');
 const yieldSection = document.getElementById('station-yield');
+const weightPrices = document.getElementById('station-weight-prices');
+const copyButton = document.getElementById('station-copy-quote');
+const materialChoice = form.elements.materialChoice;
+const catalog = new Map();
+const materialHint = document.getElementById('station-material-hint');
+const yieldCheck = document.getElementById('station-yield-check');
+const keepPercent = document.getElementById('station-keep-percent');
+const useRatio = document.getElementById('station-use-ratio');
+const yieldEstimate = document.getElementById('station-yield-estimate');
+const draftStatus = document.getElementById('station-draft-status');
+const draftKey = 'xisu.station.draft.v1';
+const weightRate = new Intl.NumberFormat('zh-CN', { maximumSignificantDigits: 8, useGrouping: false });
 const formatAmount = new Intl.NumberFormat('zh-CN', {minimumFractionDigits:2, maximumFractionDigits:2});
 const formatDimension = new Intl.NumberFormat('zh-CN', {maximumFractionDigits:3, useGrouping:false});
 const money = value => '¥ ' + formatAmount.format(value);
 let revision = 0;
 let currentQuote = null;
+let confirmedPercent = null;
+let previewTimer;
+let catalogFailed = false;
 
 function addFields(id, specs) {
   const root = document.getElementById(id);
@@ -39,7 +54,7 @@ function addFields(id, specs) {
     input.name = name;
     input.inputMode = ['quantity', 'cavities', 'boxCapacity', 'layoutAlongLength', 'layoutAlongWidth'].includes(name) ? 'numeric' : 'decimal';
     input.autocomplete = 'off';
-    input.required = id !== 'station-extra' && name !== 'sellingPrice';
+    input.required = id !== 'station-extra' && !['sellingPrice','offerTaxedUnit','purchaseWeightKg'].includes(name);
     if (placeholder) input.placeholder = placeholder;
     entry.append(input);
     if (unit) {
@@ -71,17 +86,19 @@ addFields('station-layout-options', [
   ['preferredMoldLengthMm', '自定模具长度上限', 'mm', 'layoutCustom'],
 ]);
 addFields('station-costs', [
-  ['materialPrice', '原料价', '元/kg'], ['scrapPrice', '废料回收价', '元/kg', null, '无收入填 0'],
+  ['materialPrice', '实际原料价', '元/kg', 'manualPrice'],
+  ['purchaseWeightKg', '本批采购量', 'kg', 'batch', '选填，可合并多单'],
+  ['scrapPrice', '废料回收价', '元/kg', null, '无收入填 0'],
   ['shiftCost', '生产费用', '元/班'], ['taxPercent', '税点', '%', null, '未税填 0'],
-  ['sellingPrice', '客户含税单价', '元/件', null, '选填'],
+  ['sellingPrice', '客户出价（含税）', '元/件', null, '测算利润'],
+  ['offerTaxedUnit', '我方对客价（含税）', '元/件', null, '用于对外报价'],
 ]);
-const shiftBillingField = form.elements.shiftBilling.closest('label');
-shiftBillingField.parentElement.append(shiftBillingField);
 addFields('station-extra', [
   ['loadingCost', '整单装运费', '元', null, '留空未计'],
   ['boxCapacity', '每箱件数', '件'], ['boxPrice', '纸箱价', '元/箱'],
   ['moldCost', '整单模具费', '元'], ['otherCost', '整单其他费用', '元'],
-  ['targetProfit', '整单目标加价', '元', null, '留空按保本价'],
+  ['targetProfit', '整单目标加价', '元', 'orderProfit', '留空按保本价'],
+  ['targetProfitPerShift', '每班目标净利', '元/班', 'shiftProfit', '留空按保本价'],
 ]);
 
 function clearQuote(text) {
@@ -93,10 +110,14 @@ function clearQuote(text) {
   total.textContent = '¥ —';
   message.textContent = text;
   orderRow.hidden = true;
+  document.getElementById('station-run-row').hidden = true;
+  weightPrices.hidden = true;
   yieldSection.hidden = true;
   costDetails.hidden = true;
   profitSection.hidden = true;
   copyActions.hidden = true;
+  copyButton.disabled = true;
+  copyButton.textContent = '复制对客报价';
   copyStatus.textContent = '';
 }
 
@@ -107,6 +128,8 @@ function updateFields() {
   const autoLayout = layout && form.elements.layoutMethod.value === 'auto';
   const basis = form.elements.yieldBasis.value;
   const visible = { sheet, layout, actual: sheet && !layout, cavities: !layout,
+    manualPrice: !materialChoice.value, batch: !!catalog.get(materialChoice.value)?.allowsPurchaseWeight,
+    orderProfit: form.elements.profitMode.value === 'order', shiftProfit: form.elements.profitMode.value === 'shift',
     layoutManual: layout && form.elements.layoutMethod.value === 'manual',
     layoutAuto: autoLayout,
     layoutCustom: autoLayout && form.elements.layoutSize.value === 'custom',
@@ -120,10 +143,32 @@ function updateFields() {
   progress.max = required.length;
   progress.value = filled;
   progressLabel.textContent = `必填项 ${filled} / ${required.length}`;
+  const ambiguous = ambiguousYield();
+  yieldCheck.hidden = ambiguous === null;
+  if (ambiguous !== null) {
+    keepPercent.textContent = `按 ${ambiguous}%`;
+    useRatio.textContent = `按 ${asPercent(ambiguous)}%`;
+  }
 }
 
-function orderInputs() {
+function ambiguousYield() {
+  const field = form.elements.yieldPercent;
+  const value = Number(field.value);
+  return !field.disabled && value > 0 && value <= 1 && value !== confirmedPercent ? value : null;
+}
+const asPercent = ratio => Number((ratio * 100).toPrecision(12));
+
+function orderInputs(report = true, layoutOnly = false) {
   const order = Object.fromEntries(new FormData(form));
+  if (order.materialChoice && !layoutOnly) {
+    const material = catalog.get(order.materialChoice);
+    if (!material) throw new Error('当前材料表没有这个选项，请重新选择采购材料。');
+    order.material = material.material;
+    order.color = material.color;
+  }
+  delete order.materialChoice;
+  delete order.profitMode;
+  if (order.yieldPercent && confirmedPercent === Number(order.yieldPercent)) order.confirmedYieldPercent = confirmedPercent;
   order.mode = order.sourceMode === 'weight' ? 'weight' : 'sheet';
   if (order.mode === 'sheet') order.sheetSource = order.sourceMode;
   delete order.sourceMode;
@@ -131,8 +176,7 @@ function orderInputs() {
     for (const name of ['maxMoldLengthMm', 'maxMoldWidthMm']) {
       const field = form.elements[name];
       if (!field.validity.valid) {
-        field.closest('details').open = true;
-        field.reportValidity();
+        if (report) { field.closest('details').open = true; field.reportValidity(); }
         throw new Error('请核对设备的模具长宽上限。');
       }
     }
@@ -255,8 +299,107 @@ async function calculate(endpoint, order) {
   return result;
 }
 
+function procurementNote(result) {
+  const buy = result.procurement;
+  const basis = buy.weightSource === 'actual' ? '按本批采购 ' + formatDimension.format(buy.weightKg) + ' kg 定价' : '按本单投料定价';
+  return '本单投料 ' + formatDimension.format(result.inputKg) + ' kg · ' + basis + ' · ' + buy.tier + ' · ' + weightRate.format(buy.pricePerKg) + ' 元/kg';
+}
+
+function schedulePreview() {
+  clearTimeout(previewTimer);
+  const small = ambiguousYield();
+  const named = !!materialChoice.value;
+  feedback(materialHint, named ? '填写用料规格和订单数量后显示采购价。' : catalogFailed ? '材料表未载入，可手填实际采购价。' : '');
+  yieldEstimate.textContent = small === null ? '' : '填齐用料规格和订单数量，可比较两种投料量。';
+  if (small === null && !named) return;
+  const current = revision;
+  previewTimer = setTimeout(async () => {
+    try {
+      const order = orderInputs(false);
+      if (small !== null) {
+        const choices = [small, asPercent(small)];
+        const sizes = await Promise.all(choices.map(percent => calculate('station-material', {
+          ...order, yieldPercent: percent, confirmedYieldPercent: percent,
+        })));
+        if (current === revision) yieldEstimate.textContent = choices.map((percent, i) =>
+          percent + '% 投料 ' + formatDimension.format(sizes[i].inputKg) + ' kg').join(' ／ ');
+      } else {
+        const preview = await calculate('station-material', order);
+        if (current === revision) feedback(materialHint, procurementNote(preview));
+      }
+    } catch (error) {
+      if (current === revision && named) feedback(materialHint, error.message, true);
+    }
+  }, 180);
+}
+
+function saveDraft(calculated = null) {
+  const values = {};
+  for (const field of form.elements) {
+    if (field.name && (field.type !== 'radio' || field.checked)) values[field.name] = field.value;
+  }
+  try {
+    localStorage.setItem(draftKey, JSON.stringify({ version: 1, values, calculated, confirmedPercent,
+      extraOpen: document.getElementById('station-extra').closest('details').open }));
+    draftStatus.textContent = '草稿已存本机';
+  } catch { draftStatus.textContent = '当前浏览器无法保存草稿'; }
+}
+
+function restoreDraft() {
+  let draft;
+  try {
+    const saved = localStorage.getItem(draftKey);
+    if (!saved) return null;
+    draft = JSON.parse(saved);
+  } catch { draftStatus.textContent = '本机草稿无法读取'; return null; }
+  if (draft?.version !== 1 || !draft.values || typeof draft.values !== 'object') return null;
+  if (typeof draft.values.materialChoice === 'string' && draft.values.materialChoice) {
+    materialChoice.add(new Option('正在核对已选材料', draft.values.materialChoice));
+  }
+  for (const field of form.elements) {
+    if (!field.name || !Object.hasOwn(draft.values, field.name)) continue;
+    const value = draft.values[field.name];
+    if (typeof value !== 'string') continue;
+    if (field.type === 'radio') {
+      if (field.value === value) field.checked = true;
+    } else if (field.tagName !== 'SELECT' || Array.from(field.options).some(option => option.value === value)) {
+      field.value = value;
+    }
+  }
+  if (typeof draft.confirmedPercent === 'number' && draft.confirmedPercent === Number(form.elements.yieldPercent.value)) {
+    confirmedPercent = draft.confirmedPercent;
+  }
+  document.getElementById('station-extra').closest('details').open = draft.extraOpen === true;
+  draftStatus.textContent = '已恢复本机草稿';
+  return draft;
+}
+
+async function loadMaterials() {
+  try {
+    const response = await fetch('/api/options');
+    if (response.status === 401) { location.reload(); return; }
+    if (!response.ok) throw new Error();
+    const { variants } = await response.json();
+    const selected = materialChoice.value;
+    const options = [materialChoice.options[0]];
+    for (const variant of variants) {
+      if (variant.material.includes('植绒') || variant.material === '植布') continue;
+      catalog.set(variant.variantId, variant);
+      options.push(new Option(variant.label, variant.variantId));
+    }
+    if (selected && !catalog.has(selected)) options.push(new Option('原材料选项已停用，请重选', selected));
+    materialChoice.replaceChildren(...options);
+    materialChoice.value = selected;
+  } catch {
+    catalogFailed = true;
+    if (materialChoice.value) materialChoice.selectedOptions[0].textContent = '原材料表未载入，请刷新重试';
+  }
+}
+
 form.addEventListener('input', event => {
   revision++;
+  if (event.target.name === 'yieldPercent') confirmedPercent = null;
+  if (event.target === materialChoice) form.elements.purchaseWeightKg.value = '';
   updateFields();
   clearQuote('填写必填项后，点击「计算报价」。');
   feedback(formError);
@@ -265,43 +408,71 @@ form.addEventListener('input', event => {
     layoutResult.hidden = true;
   }
   feedback(layoutStatus);
+  saveDraft();
+  schedulePreview();
 });
 
-document.getElementById('station-preview-layout').addEventListener('click', async () => {
+function chooseYield(useFraction) {
+  const small = ambiguousYield();
+  if (small === null) return;
+  confirmedPercent = useFraction ? asPercent(small) : small;
+  form.elements.yieldPercent.value = String(confirmedPercent);
+  form.dispatchEvent(new Event('input', { bubbles: true }));
+  form.elements.yieldPercent.focus({preventScroll:true});
+}
+keepPercent.addEventListener('click', () => chooseYield(false));
+useRatio.addEventListener('click', () => chooseYield(true));
+
+async function previewLayout(restoring = false) {
   const current = ++revision;
   layoutResult.hidden = true;
   feedback(layoutStatus, '正在排模…');
   try {
-    const inputs = orderInputs();
+    const inputs = orderInputs(true, true);
     const fields = ['productLengthMm','productWidthMm','gapMm','edgeMm','layoutMethod','layoutOrientation',
       'layoutAlongLength','layoutAlongWidth','maxMoldLengthMm','maxMoldWidthMm','preferredMoldLengthMm'];
     const result = await calculate('station-layout', Object.fromEntries(fields.filter(field => field in inputs).map(field => [field, inputs[field]])));
     if (current !== revision) return;
     showLayout(result);
     feedback(layoutStatus);
+    if (!restoring && !currentQuote) saveDraft('layout');
   } catch (error) {
     if (current === revision) feedback(layoutStatus, error.message, true);
   }
-});
+}
+document.getElementById('station-preview-layout').addEventListener('click', () => previewLayout());
 
-form.addEventListener('submit', async event => {
-  event.preventDefault();
+async function calculateQuote(restoring = false) {
   const current = ++revision;
   clearQuote('正在计算…');
   feedback(formError);
   try {
+    if (ambiguousYield() !== null) {
+      if (!restoring) keepPercent.focus();
+      schedulePreview();
+      throw new Error('请先选择本次采用的成品率。');
+    }
     const quote = await calculate('station-quote', orderInputs());
     if (current !== revision) return;
     currentQuote = quote;
-    heading.textContent = quote.quoteBasis === 'target' ? '整单建议报价' : '整单保本报价';
+    heading.textContent = quote.quoteBasis === 'target' ? '内部目标价' : '内部保本价';
     untaxed.textContent = quote.untaxedUnitPrice.toFixed(4);
     taxed.textContent = quote.taxedUnitPrice.toFixed(4);
     untaxedTotal.textContent = money(quote.untaxedTotal);
     total.textContent = money(quote.taxedTotal);
     document.getElementById('station-order-count').textContent = `${quote.quantity.toLocaleString('zh-CN')} 件`;
     orderRow.hidden = false;
+    const qcount = value => value.toLocaleString('zh-CN');
+    document.getElementById('station-run-count').textContent = qcount(quote.cycles) + ' 模 · ' + qcount(quote.producedQuantity) + ' 件（多产 ' + qcount(quote.surplusQuantity) + ' 件）';
+    document.getElementById('station-run-row').hidden = false;
+    const rates = quote.weightPrices;
+    [rates.untaxedPerKg, rates.taxedPerKg, rates.untaxedPerG, rates.taxedPerG].forEach((rate,i) => {
+      weightPrices.querySelectorAll('td')[i].textContent = weightRate.format(rate);
+    });
+    weightPrices.hidden = false;
+    if (quote.procurement) feedback(materialHint, procurementNote(quote));
     document.getElementById('station-yield-percent').textContent = `成品率 ${formatDimension.format(quote.yieldPercent)}%`;
-    document.getElementById('station-good-kg').textContent = `${(quote.inputKg - quote.scrapKg).toFixed(2)} kg`;
+    document.getElementById('station-good-kg').textContent = `${quote.goodKg.toFixed(2)} kg`;
     document.getElementById('station-scrap-kg').textContent = `${quote.scrapKg.toFixed(2)} kg`;
     yieldSection.style.setProperty('--good-share', quote.yieldPercent + '%');
     yieldSection.hidden = false;
@@ -315,6 +486,8 @@ form.addEventListener('submit', async event => {
       ['废料回收收入', money(costs.scrapRevenue)], ['材料净成本', money(costs.materialNet)],
       ['班费', money(costs.production)], ['纸箱费', money(costs.packaging)], ['装运费', costs.loading === null ? '未计' : money(costs.loading)],
       ['模具费', money(costs.mold)], ['其他费用', money(costs.other)], ['整单成本', money(costs.total)],
+      ...(quote.targetProfitPerShift === null ? [] : [['每班目标净利', money(quote.targetProfitPerShift)]]),
+      ...(quote.targetProfit > 0 ? [['整单目标净利', money(quote.targetProfit)]] : []),
     ]);
     costDetails.hidden = false;
     if (quote.sale) {
@@ -322,11 +495,20 @@ form.addEventListener('submit', async event => {
         ['未税销售收入', money(quote.sale.untaxedRevenue)],
         ['材料毛利', money(quote.sale.materialGrossProfit)],
         [quote.loadingIncluded ? '整单净利润' : '未扣装运费的整单利润', money(quote.sale.netProfit)],
+        ['折合每计费班利润', money(quote.sale.netProfitPerShift)],
       ]);
       profitSection.hidden = false;
     }
     copyActions.hidden = false;
-    if (matchMedia('(max-width: 760px)').matches) {
+    const offer = quote.customerQuote;
+    document.getElementById('station-offer-summary').textContent = offer
+      ? '我方对客含税总额 ' + money(offer.taxedTotal)
+      : '填写「我方对客价」后可复制给客户。';
+    copyButton.disabled = !offer;
+    if (offer) copyButton.textContent = '复制对客报价 · ' + offer.taxedUnitPrice.toFixed(4) + ' 元/件';
+    if (restoring) draftStatus.textContent = '已恢复草稿并重新计价';
+    else saveDraft('quote');
+    if (!restoring && matchMedia('(max-width: 760px)').matches) {
       results.focus({preventScroll:true});
       results.scrollIntoView({block:'start'});
     }
@@ -336,25 +518,56 @@ form.addEventListener('submit', async event => {
       feedback(formError, error.message, true);
     }
   }
-});
-document.getElementById('station-copy-quote').addEventListener('click', async () => {
+}
+form.addEventListener('submit', event => { event.preventDefault(); calculateQuote(); });
+copyButton.addEventListener('click', async () => {
   const quote = currentQuote;
-  if (!quote) return;
+  const offer = quote?.customerQuote;
+  if (!offer) return;
   const text = [
     '工位机吸塑参考报价', `数量 ${quote.quantity.toLocaleString('zh-CN')} 件`,
-    `未税单价 ${quote.untaxedUnitPrice.toFixed(4)} 元/件，未税总额 ${money(quote.untaxedTotal)}`,
-    `含税单价 ${quote.taxedUnitPrice.toFixed(4)} 元/件，含税总额 ${money(quote.taxedTotal)}`,
+    `含税单价 ${offer.taxedUnitPrice.toFixed(4)} 元/件，含税总额 ${money(offer.taxedTotal)}`,
+    `折合未税单价约 ${weightRate.format(offer.untaxedUnitPrice)} 元/件，未税总额 ${money(offer.untaxedTotal)}`,
     quote.loadingIncluded ? '' : '本报价未计装运费。',
   ].filter(Boolean).join('\n');
   try {
     await navigator.clipboard.writeText(text);
     if (quote === currentQuote) copyStatus.textContent = '已复制报价。';
   } catch {
-    if (quote === currentQuote) copyStatus.textContent = '复制失败，请手动复制报价。';
+    if (quote === currentQuote) copyStatus.textContent = '请选中以下报价复制。\n' + text;
   }
 });
 document.getElementById('station-logout').addEventListener('click', async () => {
   await fetch('/api/logout', {method:'POST'}).catch(() => {});
   location.reload();
 });
-updateFields();
+document.getElementById('station-new').addEventListener('click', () => {
+  if (!confirm('新建报价会清除本机这份工位机草稿。继续吗？')) return;
+  revision++;
+  confirmedPercent = null;
+  form.reset();
+  form.querySelectorAll('details').forEach(section => { section.open = false; });
+  try {
+    localStorage.removeItem(draftKey);
+    draftStatus.textContent = '';
+  } catch { draftStatus.textContent = '本机草稿无法清除'; }
+  layoutResult.hidden = true;
+  feedback(layoutStatus);
+  feedback(formError);
+  clearQuote('填写必填项后，点击「计算报价」。');
+  updateFields();
+  schedulePreview();
+});
+
+async function start() {
+  const draft = restoreDraft();
+  updateFields();
+  const initial = revision;
+  await loadMaterials();
+  updateFields();
+  schedulePreview();
+  if (initial !== revision) return;
+  if (draft?.calculated === 'quote') await calculateQuote(true);
+  else if (draft?.calculated === 'layout' && form.elements.sourceMode.value === 'layout') await previewLayout(true);
+}
+start();

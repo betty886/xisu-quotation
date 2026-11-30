@@ -18,7 +18,7 @@
 
 ### 工位机报价
 
-登录本机报价台后，切换到「工位机报价」。可以按单件尺寸排模，也可以填实际拉片，或按克重和成品率反推。常规版和大版都可以先单算模具与拉片。填完本单费用后可算保本价，填客户含税售价还可核算利润。也可以在聊天中说「用吸塑报价 Skill 算工位机」，或在 Skill 目录运行 `node scripts/station-quote.cjs 订单.json`。 [工位机字段与单位](skills/xisu-quotation/references/station-quotation.md)
+登录本机报价台后，切换到「工位机报价」。可按单件排模、实际拉片或克重算整模投料。选好材料与颜色就能按采购公斤数计价，也可手填供应商实价。结果显示每件、每克和每公斤的含税、未税内部单价。填客户出价可测利润，填我方对客价可复制客户报价。草稿仅保存在本机浏览器。聊天中可说「算工位机报价」，也可在 Skill 目录运行 `node scripts/station-quote.cjs 订单.json`。 [工位机字段与单位](skills/xisu-quotation/references/station-quotation.md)
 
 ### 打开报价界面
 

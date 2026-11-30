@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { quoteStation } = require('./station-quote.cjs');
+const { quoteStation, previewStationMaterial } = require('./station-quote.cjs');
 const { estimate } = require('./station-layout.cjs');
 const { createServer } = require('./web-server.cjs');
 
@@ -16,6 +16,91 @@ const demo = {
   taxPercent: 5, targetProfit: 20,
 };
 const sheet = { mode: 'sheet', sheetLengthMm: 400, sheetWidthMm: 250, thicknessMm: 0.4, density: 1 };
+
+test('each input method charges the final whole mold and sells only the requested units', () => {
+  const geometry = { sheetSource: 'layout', productLengthMm: 100, productWidthMm: 50,
+    gapMm: 10, edgeMm: 15, layoutMethod: 'manual', layoutAlongLength: 3, layoutAlongWidth: 7 };
+  const layout = estimate(geometry);
+  const actual = { ...sheet, sheetLengthMm: layout.sheetLengthMm, sheetWidthMm: layout.sheetWidthMm,
+    thicknessMm: 1, density: 1, yieldBasis: 'provided' };
+  const kgPerPull = actual.sheetLengthMm * actual.sheetWidthMm / 1e6;
+  const common = { ...demo, quantity: 100, cavities: 21, pieceWeight: kgPerPull * 1000 * .8 / 21,
+    boxCapacity: 100, boxPrice: 2, sellingPrice: .42, offerTaxedUnit: .42 };
+  for (const order of [common, { ...common, ...actual }, { ...common, ...actual, ...geometry }]) {
+    const q = quoteStation(order);
+    assert.deepEqual([q.cycles,q.producedQuantity,q.surplusQuantity], [5,105,5]);
+    assert.ok(Math.abs(q.inputKg - 5 * kgPerPull) < 1e-12);
+    assert.ok(Math.abs(q.scrapKg - q.inputKg * .2) < 1e-12);
+    assert.equal(q.costs.production, 5 / 900 * 300);
+    assert.equal(q.costs.packaging, 2);
+    assert.equal(q.sale.untaxedRevenue, 40);
+    assert.equal(q.customerQuote.taxedTotal, 42);
+  }
+  const q = quoteStation({ ...common, ...actual, sheetLengthMm:500, sheetWidthMm:600 });
+  assert.equal(q.inputKg, 1.5);
+  assert.ok(Math.abs(q.goodKg - 1.2) < 1e-12 && Math.abs(q.scrapKg - .3) < 1e-12);
+});
+
+test('the station looks up plain sheet costs after weighing the run or explicit purchase batch', () => {
+  const standard = { ...demo, quantity:30000, pieceWeight:8, yieldPercent:80, material:'PET', color:'彩色', materialPrice:undefined };
+  const q = quoteStation(standard);
+  assert.deepEqual([q.inputKg,q.pricePerKg,q.costs.materialPurchase], [300,8.2,2460]);
+  for (const [weight,price] of [[499.99,8.2],[500,7.8],[999.99,7.8],[1000,7.2]]) {
+    const batch = quoteStation({...standard,purchaseWeightKg:weight});
+    assert.equal(batch.pricePerKg,price);
+    assert.equal(batch.costs.materialPurchase,300*price);
+    assert.equal(batch.procurement.weightSource,'actual');
+    assert.equal(previewStationMaterial({...standard,purchaseWeightKg:weight}).procurement.pricePerKg,price);
+  }
+  for (const [material,prices] of [['普通PVC',[9.5,9,8.5]],['PS',[10.5,10,9.5]]]) {
+    for (const [i,quantity] of [30000,50000,100000].entries()) {
+      assert.equal(quoteStation({...standard,material,quantity}).pricePerKg,prices[i]);
+    }
+  }
+  const fixed = quoteStation({...standard,material:'PS',color:'白色'});
+  assert.equal(fixed.procurement.tier,'固定价');
+  assert.equal(fixed.pricePerKg,quoteStation({...standard,material:'PS',color:'白色',quantity:100000}).pricePerKg);
+  assert.throws(()=>quoteStation({...standard,materialPrice:6}),/手填原料价/);
+  for (const material of ['植布','PET植绒']) assert.throws(()=>quoteStation({...standard,material}),/普通未植绒/);
+  assert.throws(()=>quoteStation({...standard,purchaseWeightKg:0}),/正数/);
+});
+
+test('the customer offer is explicit, priced by delivered units, and independent of internal numbers', () => {
+  const order = { ...demo, targetProfit:undefined, boxCapacity:undefined, boxPrice:undefined,
+    loadingCost:undefined, moldCost:undefined, otherCost:undefined, sellingPrice:.2625 };
+  const internal = quoteStation(order);
+  assert.equal(internal.taxedUnitPrice,.1463);
+  assert.equal(internal.customerQuote,null);
+  const q = quoteStation({...order, sellingPrice:.31,offerTaxedUnit:.2625});
+  assert.deepEqual(q.customerQuote,{taxedUnitPrice:.2625,taxedTotal:315,untaxedUnitPrice:.25,untaxedTotal:300});
+  assert.equal(q.taxedTotal,175.56);
+  assert.equal(q.weightPrices.taxedPerKg,.1463 / 8 * 1000);
+  assert.equal(q.weightPrices.untaxedPerG,q.untaxedUnitPrice / 8);
+  assert.equal(q.sale.netProfitPerShift,q.sale.netProfit / q.chargedShifts);
+  assert.throws(()=>quoteStation({...order,offerTaxedUnit:.26255}),/四位/);
+  assert.throws(()=>quoteStation({...order,offerTaxedUnit:0}),/对客/);
+});
+
+test('per-shift profit follows billed shifts and cannot stack with a per-order target', () => {
+  const order = { ...demo, quantity:9000, targetProfit:undefined, targetProfitPerShift:40 };
+  const prorated=quoteStation(order), whole=quoteStation({...order,shiftBilling:'whole'});
+  assert.deepEqual([prorated.chargedShifts,prorated.targetProfit],[2.5,100]);
+  assert.deepEqual([whole.chargedShifts,whole.targetProfit],[3,120]);
+  assert.throws(()=>quoteStation({...order,targetProfit:20}),/一种口径/);
+});
+
+test('small manual percentages need explicit confirmation tied to the actual number', () => {
+  const small = {...demo,yieldPercent:0.73};
+  for (const params of [small,{...small,...sheet,yieldBasis:'provided'}]) {
+    assert.throws(()=>quoteStation(params),/0.73% 还是 73%/);
+    assert.throws(()=>quoteStation({...params,confirmedYieldPercent:1}),/核对成品率/);
+    assert.ok(Math.abs(quoteStation({...params,confirmedYieldPercent:.73}).yieldPercent-.73)<1e-12);
+  }
+  const low = previewStationMaterial({...small,confirmedYieldPercent:.73});
+  const normal = previewStationMaterial({...small,yieldPercent:73});
+  assert.ok(Math.abs(low.inputKg - 100*normal.inputKg)<1e-10);
+  assert.equal(quoteStation({...small,...sheet,yieldBasis:'measured'}).yieldPercent,80);
+});
 
 test('the download-only CLI prices a fictional order using its own inputs', () => {
   const text = execFileSync(process.execPath, [path.join(__dirname, 'station-quote.cjs'), '-'],
@@ -108,6 +193,7 @@ test('the local web route uses the same calculator with the existing session gua
   assert.match(await (await fetch(url + '/station')).text(), /id="login-form"/);
   assert.equal((await post('/api/station-quote', demo)).status, 401);
   assert.equal((await post('/api/station-layout', layoutOrder)).status, 401);
+  assert.equal((await post('/api/station-material', demo)).status, 401);
   const login = await post('/api/login', { password });
   assert.equal(login.status, 200);
   const cookie = login.headers.get('set-cookie').split(';')[0];
@@ -119,5 +205,9 @@ test('the local web route uses the same calculator with the existing session gua
   const quote = await post('/api/station-quote', demo, cookie);
   assert.equal(quote.status, 200);
   assert.deepEqual(await quote.json(), quoteStation(demo));
+  const partial = {quantity:30000,cavities:4,pieceWeight:8,yieldPercent:80,material:'PET',color:'彩色'};
+  const material = await post('/api/station-material', partial, cookie);
+  assert.equal(material.status,200);
+  assert.equal((await material.json()).procurement.pricePerKg,8.2);
   assert.equal((await post('/api/station-quote', { ...demo, materialPrice: '' }, cookie)).status, 422);
 });
