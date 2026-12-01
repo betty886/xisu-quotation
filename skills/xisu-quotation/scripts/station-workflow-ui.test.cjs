@@ -94,6 +94,14 @@ test('station purchase, yield choices, target selection and locally recovered qu
   await field('shiftBilling').selectOption('whole');
   await calculate();
   await expect(byId('cost-result')).toContainText('整单目标净利¥ 120.00');
+  await expect(byId('cost-result')).toContainText('每班产能900 模 · 3,600 件');
+  await field('boxCapacity').fill('128');
+  await field('boxPrice').fill('2');
+  await calculate();
+  await expect(byId('cost-result')).toContainText('订单装箱71 箱 · 满箱 128 件 · 尾箱 40 件');
+  await expect(byId('cost-result')).toContainText('纸箱费¥ 142.00');
+  await field('boxCapacity').fill('');
+  await field('boxPrice').fill('');
   await field('profitMode').selectOption('order');
   await calculate();
   await expect(byId('cost-result')).toContainText('整单目标净利¥ 13.00');

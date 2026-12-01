@@ -518,11 +518,15 @@ async function calculateQuote(restoring = false) {
       (quote.loadingIncluded ? '' : '未计装运费。');
     if (quote.layout || quote.sheetSource === 'actual') showLayout(quote.layout, quote);
     const costs = quote.costs;
+    const packing = quote.packing;
+    const capacity = Number.isSafeInteger(quote.cyclesPerShift) ? qcount(quote.cyclesPerShift) + ' 模 · ' : '';
     showRows('station-cost-result', [
-      ['废料重量', `${quote.scrapKg.toFixed(2)} kg`], ['每班产能', `${quote.piecesPerShift.toLocaleString('zh-CN')} 件`],
+      ['废料重量', `${quote.scrapKg.toFixed(2)} kg`], ['每班产能', `${capacity}${qcount(quote.piecesPerShift)} 件`],
       ['计费班次', `${quote.chargedShifts.toFixed(2)} 班`], ['原料采购', money(costs.materialPurchase)],
       ['废料回收收入', money(costs.scrapRevenue)], ['材料净成本', money(costs.materialNet)],
-      ['班费', money(costs.production)], ['纸箱费', money(costs.packaging)], ['装运费', costs.loading === null ? '未计' : money(costs.loading)],
+      ['班费', money(costs.production)],
+      ...(packing ? [['订单装箱', `${qcount(packing.boxes)} 箱 · 满箱 ${qcount(packing.capacity)} 件${packing.tailPieces ? ' · 尾箱 ' + qcount(packing.tailPieces) + ' 件' : ''}`]] : []),
+      ['纸箱费', money(costs.packaging)], ['装运费', costs.loading === null ? '未计' : money(costs.loading)],
       ['模具费', money(costs.mold)], ['其他费用', money(costs.other)], ['整单成本', money(costs.total)],
       ...(quote.targetProfitPerShift === null ? [] : [['每班目标净利', money(quote.targetProfitPerShift)]]),
       ...(quote.targetProfit > 0 ? [['整单目标净利', money(quote.targetProfit)]] : []),

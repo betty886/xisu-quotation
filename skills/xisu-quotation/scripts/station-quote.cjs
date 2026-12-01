@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('node:fs');
+const { moneyProduct, completeCycles } = require('./quote-arithmetic.cjs');
 const { estimate } = require('./station-layout.cjs');
 const { purchasePrice } = require('./purchase-price.cjs');
 const reference = require('../assets/parameters.reference.json');
@@ -182,7 +183,7 @@ function quoteStation(order, config = reference) {
 
   const seconds = read('cycleSeconds', '每模秒数', positive);
   const hours = read('shiftHours', '每班有效工时', { ...positive, max: 24 });
-  const dailyCycles = Math.floor(hours * 3600 / seconds);
+  const dailyCycles = completeCycles(hours, seconds);
   const piecesPerShift = dailyCycles * cavities;
   if (dailyCycles < 1 || !Number.isSafeInteger(piecesPerShift)) {
     throw new StationInputError('班次有效产能无效，请核对工时、秒数和每模件数。');
@@ -204,7 +205,10 @@ function quoteStation(order, config = reference) {
   if ((boxCapacity === null) !== (boxPrice === null)) {
     throw new StationInputError('每箱件数和纸箱单价请同时填写。');
   }
-  const packaging = boxCapacity === null ? 0 : Math.ceil(quantity / boxCapacity) * boxPrice;
+  const packing = boxCapacity === null ? null : {
+    capacity: boxCapacity, boxes: Math.ceil(quantity / boxCapacity), tailPieces: quantity % boxCapacity,
+  };
+  const packaging = packing === null ? 0 : packing.boxes * boxPrice;
   const loading = read('loadingCost', '整单装运费', optional);
   const mold = read('moldCost', '整单模具费', optional) ?? 0;
   const other = read('otherCost', '整单其他费用', optional) ?? 0;
@@ -212,7 +216,8 @@ function quoteStation(order, config = reference) {
   const shiftTarget = read('targetProfitPerShift', '每班目标净利', optional);
   if (shiftTarget !== null && orderTarget !== null) throw new StationInputError('目标净利请选择整单或每班一种口径。');
   const targetProfit = shiftTarget !== null ? shiftTarget * chargedShifts : orderTarget ?? 0;
-  const taxFactor = 1 + read('taxPercent', '税点（未税填 0）', { max: 100 }) / 100;
+  const taxPercent = read('taxPercent', '税点（未税填 0）', { max: 100 });
+  const taxFactor = 1 + taxPercent / 100;
   const sellingPrice = read('sellingPrice', '客户含税单价', { ...positive, optional: true });
   const offer = read('offerTaxedUnit', '我方对客含税单价', { ...positive, optional: true });
   if (offer !== null && Number(offer.toFixed(4)) !== offer) throw new StationInputError('我方对客单价最多保留四位小数。');
@@ -224,14 +229,13 @@ function quoteStation(order, config = reference) {
   };
   const untaxedUnitPrice = roundUp(quoteBase);
   const taxedUnitPrice = roundUp(quoteBase * taxFactor);
-  const cents = amount => Math.round(amount * 100 + Math.min(1e-8, Math.abs(amount * 100) * Number.EPSILON * 2)) / 100;
-  const total = unit => cents(unit * quantity);
+  const total = unit => moneyProduct([unit, quantity]);
   const untaxedRevenue = sellingPrice === null ? null : sellingPrice * quantity / taxFactor;
   const result = {
     ...run, currency: 'CNY', untaxedUnitPrice, taxedUnitPrice,
     untaxedTotal: total(untaxedUnitPrice), taxedTotal: total(taxedUnitPrice),
     quoteBasis: targetProfit > 0 ? 'target' : 'break_even',
-    piecesPerShift, chargedShifts, targetProfit, targetProfitPerShift: shiftTarget, pricePerKg,
+    cyclesPerShift: dailyCycles, piecesPerShift, chargedShifts, packing, targetProfit, targetProfitPerShift: shiftTarget, pricePerKg,
     loadingIncluded: loading !== null,
     weightPrices: {
       untaxedPerG: untaxedUnitPrice / pieceWeight, taxedPerG: taxedUnitPrice / pieceWeight,
@@ -239,7 +243,7 @@ function quoteStation(order, config = reference) {
     },
     customerQuote: offer === null ? null : {
       taxedUnitPrice: offer, taxedTotal: total(offer),
-      untaxedUnitPrice: offer / taxFactor, untaxedTotal: cents(total(offer) / taxFactor),
+      untaxedUnitPrice: offer / taxFactor, untaxedTotal: moneyProduct([total(offer),100],100 + taxPercent),
     },
     costs: { materialPurchase, scrapRevenue, materialNet, production, packaging, loading, mold, other, total: cost },
     sale: untaxedRevenue === null ? null : {

@@ -331,4 +331,18 @@ for (const [material, color] of [['触感PET', '黑色'], ['触感PET', '彩色'
   assert.equal(fromZero.calculation.sheetProcessingCost, 0);
 }
 
-console.log('PASS 含税系数、加工费档位、排版、小单、取整、估厚、植绒、无效输入、白 PET 回归与触感/镀金加工费读取配置');
+const settlementOrder = {
+  shape: 'rectangle', material: 'PET', color: '彩色', mold_type: 'male', length_cm: 20, width_cm: 10,
+  height_cm: 2, measured_thickness_mm: .4, purchase_weight_kg: 650, quantity: 1225, tax_included: false,
+};
+const halfCentNet = quote(settlementOrder, config);
+assert.deepEqual([halfCentNet.untaxed_unit, halfCentNet.untaxed_total], [.5810, 711.73]);
+const halfCentTaxed = quote({ ...settlementOrder, quantity: 507, tax_included: true }, config);
+assert.deepEqual([halfCentTaxed.taxed_unit, halfCentTaxed.taxed_total], [1.2750, 646.43]);
+for (const [rate, fee] of [[23.25, 4.19], [16.75, 3.02]]) {
+  const freight = { mode: 'volume', pieces_per_box: 320, carton_length_cm: 50, carton_width_cm: 40, carton_height_cm: 30, rate_per_m3: rate };
+  const q = quote({ ...settlementOrder, quantity: 641, pass_through: { mold_fee: 900, freight } }, config);
+  assert.deepEqual([q.calculation.boxes, q.calculation.freightTotal, q.calculation.passthroughTotal], [3, fee, 900 + fee]);
+}
+
+console.log('PASS 含税系数、加工费档位、排版、小单、取整、估厚、植绒、无效输入、白 PET 回归、触感与镀金加工费、整单与体积运费结算');

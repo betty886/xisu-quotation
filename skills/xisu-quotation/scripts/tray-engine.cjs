@@ -1,4 +1,5 @@
 'use strict';
+const { moneyProduct } = require('./quote-arithmetic.cjs');
 // 成品吸塑计算，仅使用由调用方传入的公开参数。
 const defaultRules={processingTiers:[]};
   const blank = value => value == null || (typeof value === 'string' && value.trim() === '');
@@ -28,7 +29,6 @@ const defaultRules={processingTiers:[]};
   }
   const fresh = () => ({errors:[],warnings:[],blockers:[],canQuote:false,costTotal:null,costUnit:null,suggestedUnit:null,floorUnit:null,finalUnit:null,total:null,margin:null,breakdown:[],quantity:null,unit:null,taxFactor:null,floorGapUnit:null,floorGapTotal:null});
   const up4 = n => Math.ceil(n * 10000 - Math.min(1e-8, Math.abs(n * 10000) * Number.EPSILON * 2)) / 10000;
-  const round2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
   const confirmed = (record,label,result) => {
     if (!record || record.status !== '已确认') result.errors.push(`${label}未确认，请检查规则主档。`);
   };
@@ -75,13 +75,13 @@ const defaultRules={processingTiers:[]};
     if (minimum !== null) result.floorUnit=up4((result.pricedCostTotal*taxFactor/(1-minimum/100)+passthroughTotal)/result.quantity);
     result.finalUnit=manual !== null ? up4(manual) : blank(input.manualUnit) ? result.suggestedUnit : null;
     if (result.finalUnit !== null) {
-      result.total=round2(result.finalUnit*result.quantity);
+      result.total=moneyProduct([result.finalUnit,result.quantity]);
       const untaxedRevenue=(result.total-passthroughTotal)/taxFactor;
       result.margin=untaxedRevenue>0 ? (untaxedRevenue-result.pricedCostTotal)/untaxedRevenue*100 : null;
       if (result.total <= 0) b.push('订单总额必须大于 0 才能正式报价。');
       if (result.floorUnit !== null && result.finalUnit < result.floorUnit) {
         result.floorGapUnit=up4(result.floorUnit-result.finalUnit);
-        result.floorGapTotal=round2(result.floorGapUnit*result.quantity);
+        result.floorGapTotal=moneyProduct([result.floorGapUnit,result.quantity]);
         b.push(`最终单价低于最低报价 ${result.floorGapUnit.toFixed(4)} 元/单位，整单差额 ${result.floorGapTotal.toFixed(2)} 元；请提高报价。`);
       } else {
         result.floorGapUnit=0;
@@ -213,8 +213,8 @@ const defaultRules={processingTiers:[]};
     const migratedRate=freight.ratePerM3??(Number(freight.midPerBox)*1000000/(Number(freight.cartonLengthCm)*Number(freight.cartonWidthCm)*Number(freight.cartonHeightCm)));
     const configuredRate=volumeMode?number({ratePerM3:migratedRate},'ratePerM3','每立方运价',e,{min:0}):null;
     const cartonVolume=volumeMode?cartonLength*cartonWidth*cartonHeight/1000000:null;
-    const legacyRate=legacyMode&&cartonVolume>0?number(freight,{'低值':'lowPerBox','中值':'midPerBox','高值':'highPerBox'}[legacyMode],'旧版每箱运费',e,{min:0})/cartonVolume:null;
-    const ratePerM3=volumeMode?(legacyRate??configuredRate):null;
+    const legacyBoxPrice=legacyMode?number(freight,{'低值':'lowPerBox','中值':'midPerBox','高值':'highPerBox'}[legacyMode],'旧版每箱运费',e,{min:0}):null;
+    const ratePerM3=volumeMode?(legacyBoxPrice!==null&&cartonVolume>0?legacyBoxPrice/cartonVolume:configuredRate):null;
     const manualFreight=mode==='手填'?number(input,'freightTotal','手填整单运费',e,{min:0}):null;
     if (e.length) return finiteResult(r);
     const alternatives=[candidate(geometry.layoutLengthCm,geometry.layoutWidthCm,r.layoutAllowanceCm,settings,false),...(areaPriced?[]:[candidate(geometry.layoutLengthCm,geometry.layoutWidthCm,r.layoutAllowanceCm,settings,true)])];
@@ -262,7 +262,11 @@ const defaultRules={processingTiers:[]};
     r.cartonVolumeM3=cartonVolume;r.freightVolumeM3=volumeMode?r.boxes*cartonVolume:null;r.freightRatePerM3=ratePerM3;
     if (volumeMode&&pack===null) r.warnings.push('每箱装量按历史比例估算；总立方和运费会随估算箱数变化，请优先填写实际每箱装量。');
     if (legacyMode) r.warnings.push('旧版运费档位已迁移为立方运价，请在参数表核对每立方运价。');
-    r.freightTotal=mode==='自提'?0:mode==='手填'?manualFreight:round2(r.freightVolumeM3*ratePerM3);
+    r.freightTotal=mode==='手填'?manualFreight:0;
+    if (volumeMode) {
+      r.freightTotal=legacyBoxPrice!==null ? moneyProduct([r.boxes,legacyBoxPrice])
+        : moneyProduct([r.boxes,cartonLength,cartonWidth,cartonHeight,ratePerM3],1000000);
+    }
     r.breakdown=[
       {label:'片材材料（含边料及额外不良）',amount:r.sheetMaterialCost*r.theoreticalSheets},
       {label:areaPriced?`植布固定加工（${r.sheetProcessingCost.toFixed(2)}元/张，含额外不良）`:`成型加工（${adoptedCavities}个排版，材料起步${r.baseSheetProcessingCost.toFixed(2)}＋穴数差额${r.processingIncrement.toFixed(2)}＝${r.sheetProcessingCost.toFixed(2)}元/张，含额外不良）`,amount:r.sheetProcessingCost*r.theoreticalSheets},

@@ -17,6 +17,32 @@ const demo = {
 };
 const sheet = { mode: 'sheet', sheetLengthMm: 400, sheetWidthMm: 250, thicknessMm: 0.4, density: 1 };
 
+test('an order fitting the last cycle of a shift is charged just one shift', () => {
+  const order = { ...demo, quantity: 32000, cycleSeconds: 5.4, shiftHours: 12, shiftBilling: 'whole',
+    targetProfit: null, targetProfitPerShift: 100 };
+  const exact = quoteStation(order);
+  assert.deepEqual([exact.cyclesPerShift, exact.piecesPerShift, exact.chargedShifts, exact.costs.production, exact.targetProfit],
+    [8000, 32000, 1, 300, 100]);
+  const next = quoteStation({ ...order, quantity: 32001 });
+  assert.deepEqual([next.cycles, next.surplusQuantity, next.chargedShifts, next.costs.production], [8001, 3, 2, 600]);
+  assert.equal(quoteStation({ ...order, quantity: 16000, shiftBilling: 'prorated' }).costs.production, 150);
+  assert.equal(quoteStation({ ...order, cycleSeconds: '5.41' }).chargedShifts, 2);
+});
+
+test('only delivered pieces are packed and invoiced, including a partially filled last carton', () => {
+  const order = { ...demo, quantity: 641, cavities: 6, boxCapacity: 320, boxPrice: 8, moldCost: 900,
+    offerTaxedUnit: 0.57, taxPercent: 8 };
+  const q = quoteStation(order);
+  assert.deepEqual([q.cycles, q.producedQuantity, q.surplusQuantity], [107, 642, 1]);
+  assert.deepEqual(q.packing, { capacity: 320, boxes: 3, tailPieces: 1 });
+  assert.equal(q.costs.packaging, 24);
+  assert.ok(Math.abs(q.costs.total - quoteStation({ ...order, moldCost: 0 }).costs.total - 900) < 1e-8);
+  assert.equal(q.customerQuote.taxedTotal, 365.37);
+  assert.deepEqual(quoteStation({ ...order, quantity: 640 }).packing, { capacity: 320, boxes: 2, tailPieces: 0 });
+  assert.equal(quoteStation({ ...order, boxCapacity: null, boxPrice: null }).packing, null);
+  assert.equal(quoteStation({ ...order, offerTaxedUnit: .581, quantity: 1225 }).customerQuote.taxedTotal, 711.73);
+});
+
 test('each input method charges the final whole mold and sells only the requested units', () => {
   const geometry = { sheetSource: 'layout', productLengthMm: 100, productWidthMm: 50,
     gapMm: 10, edgeMm: 15, layoutMethod: 'manual', layoutAlongLength: 3, layoutAlongWidth: 7 };
