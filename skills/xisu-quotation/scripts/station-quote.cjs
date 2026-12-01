@@ -71,6 +71,13 @@ function estimateOrderLayout(order, config = reference) {
   catch (error) { throw new StationInputError(error.message); }
 }
 
+function catalogDensity(entry) {
+  const raw = entry?.density_g_cm3;
+  if (typeof raw !== 'number' && typeof raw !== 'string') return null;
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 && value <= 1e9 ? value : null;
+}
+
 function productionRun(order, read, config) {
   const quantity = read('quantity', '订单数量', count);
   const mode = order.mode ?? 'weight';
@@ -85,15 +92,24 @@ function productionRun(order, read, config) {
   }
   const layout = sheetSource === 'layout' ? estimateOrderLayout(order, config) : null;
   const cavities = layout?.cavities ?? read('cavities', '每模件数', count);
+  const material = catalogMaterial(order, config);
   let sheetArea;
   let sheetLengthMm = null;
   let sheetWidthMm = null;
   let inputPerCycle;
+  let density = null;
+  let densitySource = null;
+  let tableDensity = null;
   if (mode === 'sheet') {
     sheetLengthMm = layout?.sheetLengthMm ?? read('sheetLengthMm', '拉片长度', positive);
     sheetWidthMm = layout?.sheetWidthMm ?? read('sheetWidthMm', '拉片宽度', positive);
     sheetArea = sheetLengthMm * sheetWidthMm;
-    inputPerCycle = sheetArea * read('thicknessMm', '原片厚度', positive) * read('density', '原片比重', positive) / 1000;
+    const manualDensity = read('density', '原片比重', { ...positive, optional: true });
+    tableDensity = catalogDensity(material);
+    density = manualDensity ?? tableDensity;
+    if (density === null) throw new StationInputError('请填写原片比重，或选择已配有比重的采购材料。');
+    densitySource = manualDensity === null ? 'catalog' : 'manual';
+    inputPerCycle = sheetArea * read('thicknessMm', '原片厚度', positive) * density / 1000;
   }
   let pieceWeight;
   if (mode === 'weight' || basis === 'measured') pieceWeight = read('pieceWeight', '成品单件克重', positive);
@@ -121,20 +137,22 @@ function productionRun(order, read, config) {
   const inputKg = inputPerCycle * cycles / 1000;
   const goodKg = producedQuantity * pieceWeight / 1000;
   const scrapKg = Math.max(0, inputKg - goodKg);
+  const procurement = catalogPurchase(material, inputKg, order.purchaseWeightKg);
   return {
     quantity, cycles, cavities, producedQuantity, surplusQuantity: producedQuantity - quantity,
     inputKg, goodKg, scrapKg, pieceWeight, yieldPercent: yieldRatio * 100,
-    yieldBasis: basis, sheetSource, layout, sheetLengthMm, sheetWidthMm,
+    yieldBasis: basis, sheetSource, layout, sheetLengthMm, sheetWidthMm, density, densitySource, tableDensity, procurement,
   };
 }
 
-function catalogPurchase(order, inputKg, config) {
+function catalogMaterial(order, config) {
   if (!(order.material || order.color)) {
     if (order.purchaseWeightKg != null && String(order.purchaseWeightKg).trim()) {
       throw new StationInputError('请先选择采购材料和颜色，再填写采购批量。');
     }
     return null;
   }
+  if (!Array.isArray(config?.materials)) throw new StationInputError('请核对当前参数表的采购材料。');
   const matches = config.materials.filter(entry => entry.material === order.material && entry.color === order.color);
   if (matches.length !== 1 || order.material.includes('植绒') || order.material === '植布') {
     throw new StationInputError('请选择参数表中对应的普通未植绒片材和颜色。');
@@ -142,14 +160,19 @@ function catalogPurchase(order, inputKg, config) {
   if (order.materialPrice != null && String(order.materialPrice).trim()) {
     throw new StationInputError('选择材料表计价时请移除手填原料价。');
   }
+  return matches[0];
+}
+
+function catalogPurchase(material, inputKg, actualKg) {
+  if (!material) return null;
   try {
-    return { material: order.material, color: order.color, ...purchasePrice(matches[0], inputKg, order.purchaseWeightKg) };
+    return { material: material.material, color: material.color, ...purchasePrice(material, inputKg, actualKg) };
   } catch (error) { throw new StationInputError(error.message); }
 }
 
 function previewStationMaterial(order, config = reference) {
-  const run = productionRun(order, reader(order), config);
-  return { inputKg: run.inputKg, procurement: catalogPurchase(order, run.inputKg, config) };
+  const {inputKg, procurement, density, densitySource, tableDensity} = productionRun(order, reader(order), config);
+  return {inputKg, procurement, density, densitySource, tableDensity};
 }
 
 function quoteStation(order, config = reference) {
@@ -171,8 +194,7 @@ function quoteStation(order, config = reference) {
   const shifts = cycles / dailyCycles;
   const chargedShifts = billing === 'whole' ? Math.ceil(shifts) : shifts;
   const production = chargedShifts * read('shiftCost', '每班生产费用（无费用时填 0）');
-  const procurement = catalogPurchase(order, inputKg, config);
-  const pricePerKg = procurement?.pricePerKg ?? read('materialPrice', '原料单价');
+  const pricePerKg = run.procurement?.pricePerKg ?? read('materialPrice', '原料单价');
   const materialPurchase = inputKg * pricePerKg;
   const scrapRevenue = scrapKg * read('scrapPrice', '废料回收价（无收入时填 0）');
   const materialNet = materialPurchase - scrapRevenue;
@@ -209,7 +231,7 @@ function quoteStation(order, config = reference) {
     ...run, currency: 'CNY', untaxedUnitPrice, taxedUnitPrice,
     untaxedTotal: total(untaxedUnitPrice), taxedTotal: total(taxedUnitPrice),
     quoteBasis: targetProfit > 0 ? 'target' : 'break_even',
-    piecesPerShift, chargedShifts, targetProfit, targetProfitPerShift: shiftTarget, procurement, pricePerKg,
+    piecesPerShift, chargedShifts, targetProfit, targetProfitPerShift: shiftTarget, pricePerKg,
     loadingIncluded: loading !== null,
     weightPrices: {
       untaxedPerG: untaxedUnitPrice / pieceWeight, taxedPerG: taxedUnitPrice / pieceWeight,
@@ -250,4 +272,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { quoteStation, previewStationMaterial, estimateOrderLayout, stationDevice, StationInputError };
+module.exports = { quoteStation, previewStationMaterial, estimateOrderLayout, stationDevice, catalogDensity, StationInputError };

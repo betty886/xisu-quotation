@@ -2,6 +2,7 @@
 const assert=require('node:assert/strict');
 const {test}=require('node:test');
 const {quote}=require('./quote.cjs');
+const {purchasePrice}=require('./purchase-price.cjs');
 const config=require('../assets/parameters.reference.json');
 
 const order={material:'PET',color:'彩色',length_cm:20,width_cm:10,height_cm:2,quantity:10000,mold_type:'female',measured_thickness_mm:.4};
@@ -29,6 +30,20 @@ test('the six colored materials use the correct purchase prices at both boundari
       if (weight===1000) assert.equal(calculation.materialPrice,reference.price_per_kg);
     }
   }
+});
+
+test('displayed procurement kg agrees with the tier for entered and calculated weights',()=>{
+  const pet = config.materials.find(row=>row.material==='PET' && row.color==='彩色');
+  for (const [kg,rate] of [[499.999,8.2],[499.99999,8.2],[500,7.8],[999.9999,7.8],[1000,7.2]]) {
+    for (const actual of [kg,undefined]) {
+      const priced = purchasePrice(pet,kg,actual);
+      assert.equal(priced.weightText,String(kg));
+      assert.equal(priced.pricePerKg,rate);
+    }
+  }
+  assert.equal(purchasePrice(pet,123.456789).weightText,'123.457');
+  const boundary = purchasePrice(pet,500-Number.EPSILON*500);
+  assert.deepEqual([boundary.weightText,boundary.pricePerKg],['500',7.8]);
 });
 
 test('empty weight uses the full production sheets after sizing the layout and still applies to both prices',()=>{

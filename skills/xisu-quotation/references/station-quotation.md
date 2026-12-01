@@ -11,7 +11,7 @@
 | 已知实际拉片 | `sheetLengthMm` 拉片长 mm，`sheetWidthMm` 拉片宽 mm |
 | 根据产品排模 | `productLengthMm`、`productWidthMm` 为单件外部长宽 mm。填 `gapMm` 件间净距和 `edgeMm` 模具每边留量，单位 mm |
 | 排模方式 | `layoutMethod` 为 `manual` 时填 `layoutAlongLength`、`layoutAlongWidth`。选 `auto` 可直接使用常规版，或成对填写 `maxMoldLengthMm`、`maxMoldWidthMm` 指定设备以内的排模范围。`preferredMoldLengthMm` 可进一步限制模具长度。允许整体旋转 90° 时，`layoutOrientation` 可填 `compare` |
-| 片材参数 | `thicknessMm` 原片厚度 mm，`density` 原片比重 g/cm³ |
+| 片材参数 | `thicknessMm` 原片厚度 mm。选材料和颜色后，拉片或排模按该片材表内比重核算。实测比重可填 `density`（g/cm³）覆盖，手填采购价时需同时提供比重。按克重和成品率核算时无需填比重 |
 | 拉片模式的成品率 | `yieldBasis` 填 `measured`（实测克重，输入 `pieceWeight`）、`projection`（单件裁切投影面积，输入 `pieceAreaCm2`，单位 cm²）或 `provided`（直接输入 `yieldPercent`） |
 | 有效产能 | `cycleSeconds` 秒/模，`shiftHours` 每班有效工时 |
 | 采购片材 | 填参数表中的 `material` 和 `color`。有重量档的彩色片按本单整模投料选档。有实际采购或多单合并采购时可填 `purchaseWeightKg`（kg）选档，本单仍按实际耗用的公斤数计费。已知供应商实价时可改为单独填写 `materialPrice`（元/kg） |

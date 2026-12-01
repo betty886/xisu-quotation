@@ -65,6 +65,38 @@ test('the station looks up plain sheet costs after weighing the run or explicit 
   assert.throws(()=>quoteStation({...standard,purchaseWeightKg:0}),/正数/);
 });
 
+test('actual sheets and layouts use the selected sheet density unless a measured value is supplied', () => {
+  const order = { ...demo, mode:'sheet', sheetSource:'actual', sheetLengthMm:600, sheetWidthMm:500,
+    thicknessMm:1, yieldBasis:'provided', quantity:10000, material:'PET', color:'彩色', materialPrice:undefined };
+  for (const [material, density, kg] of [['PET',1.4,1050], ['PP',.92,690]]) {
+    const spec = {...order,material};
+    const result = quoteStation(spec);
+    const preview = previewStationMaterial(spec);
+    assert.deepEqual([result.density, result.densitySource, result.inputKg], [density,'catalog',kg]);
+    assert.equal(preview.inputKg, kg);
+    assert.equal(preview.procurement.pricePerKg, result.pricePerKg);
+    assert.equal(result.costs.materialPurchase,kg*result.pricePerKg);
+    const cli = spawnSync(process.execPath,[path.join(__dirname,'station-quote.cjs'),'-'],{input:JSON.stringify(spec),encoding:'utf8'});
+    assert.equal(cli.status,0,cli.stderr);
+    assert.equal(JSON.parse(cli.stdout).inputKg,kg);
+  }
+  const layout = quoteStation({...order,sheetSource:'layout',layoutMethod:'manual',productLengthMm:100,
+    productWidthMm:50,gapMm:10,edgeMm:15,layoutAlongLength:3,layoutAlongWidth:4});
+  assert.equal(layout.inputKg,layout.sheetLengthMm*layout.sheetWidthMm*layout.density/1e6*layout.cycles);
+  const config = structuredClone(require('../assets/parameters.reference.json'));
+  const pp = config.materials.find(row=>row.material==='PP' && row.color==='彩色');
+  const spec = {...order,material:'PP'};
+  pp.density_g_cm3 = '1.04';
+  assert.equal(quoteStation(spec,config).inputKg,780);
+  const measured = quoteStation({...spec,density:'1.02'},config);
+  assert.deepEqual([measured.density,measured.densitySource,measured.inputKg],[1.02,'manual',765]);
+  for (const density of [0,-1,'x']) assert.throws(()=>quoteStation({...spec,density},config),/原片比重/);
+  delete pp.density_g_cm3;
+  assert.throws(()=>quoteStation(spec,config),/请填写原片比重/);
+  assert.equal(quoteStation({...spec,density:1},config).inputKg,750);
+  assert.throws(()=>quoteStation({...order,material:undefined,color:undefined,materialPrice:6}),/请填写原片比重/);
+});
+
 test('the customer offer is explicit, priced by delivered units, and independent of internal numbers', () => {
   const order = { ...demo, targetProfit:undefined, boxCapacity:undefined, boxPrice:undefined,
     loadingCost:undefined, moldCost:undefined, otherCost:undefined, sellingPrice:.2625 };

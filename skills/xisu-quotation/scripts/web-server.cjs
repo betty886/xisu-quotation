@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const {quoteWithFlockWeight} = require('./quote.cjs');
-const {quoteStation, previewStationMaterial, estimateOrderLayout, stationDevice, StationInputError} = require('./station-quote.cjs');
+const {quoteStation, previewStationMaterial, estimateOrderLayout, stationDevice, catalogDensity, StationInputError} = require('./station-quote.cjs');
 const root = path.resolve(__dirname, '..');
 const web = path.join(root, 'web');
 const parameterFile = path.join(root, 'assets', 'parameters.reference.json');
@@ -35,17 +35,19 @@ function num(value, label, field, {optional=false, allowZero=false, integer=fals
   return v;
 }
 function loadConfig(file=parameterFile) { return JSON.parse(fs.readFileSync(file, 'utf8')); }
-function variants(config) {
+function variants(config, forStation = false) {
   if(!config || !Array.isArray(config.materials) || !config.cloth) throw Error('Invalid parameter file');
   const items=config.materials;
   const cloth=['白色','黑色','其他'].map(color=>({material:'植布',color}));
   const keys=new Set();
-  return [...items,...cloth].map(({material,color,purchase_weight_surcharges_per_kg})=>{
+  const entries = forStation ? items.filter(entry => !String(entry.material).includes('植绒') && entry.material !== '植布') : [...items,...cloth];
+  return entries.map(entry=>{
+    const {material,color,purchase_weight_surcharges_per_kg} = entry;
     if(typeof material!=='string'||typeof color!=='string'||!material||!color) throw Error('Invalid material');
     const key=JSON.stringify([material,color]);if(keys.has(key)) throw Error('Duplicate material');keys.add(key);
     return {variantId:'v_'+crypto.createHash('sha256').update(key).digest('hex').slice(0,12),material,color,
       label:material==='PET透明'?'PET透明':`${material} · ${color}`,requiresThicknessWeight:material!=='植布',
-      allowsPurchaseWeight:purchase_weight_surcharges_per_kg!==undefined};
+      allowsPurchaseWeight:purchase_weight_surcharges_per_kg!==undefined, ...(forStation ? {density:catalogDensity(entry)} : {})};
   });
 }
 async function calculate(payload, config, options={}) {
@@ -91,8 +93,8 @@ async function calculate(payload, config, options={}) {
   const rawUntaxed=(calc.pricedCostTotal/(1-margin)+passthrough)/quantity;
   const rawTaxed=(calc.pricedCostTotal*calc.materialTaxFactor/(1-margin)+passthrough)/quantity;
   if(calc.procurement){
-    const {weightKg,weightSource,tier,pricePerKg}=calc.procurement;
-    notes.push(`采购重量${weightSource==='actual'?'按输入':'按排版估算'} ${Number(weightKg.toFixed(4))} kg，采用「${tier}」价格，材料单价 ${pricePerKg.toFixed(2)} 元/kg。`);
+    const {weightText,weightSource,tier,pricePerKg}=calc.procurement;
+    notes.push(`采购重量${weightSource==='actual'?'按输入':'按排版估算'} ${weightText} kg，采用「${tier}」价格，材料单价 ${pricePerKg.toFixed(2)} 元/kg。`);
   }
   return {referenceUnitPrice:result.taxed_unit,untaxedUnitPrice:result.untaxed_unit,total:result.taxed_total,untaxedTotal:result.untaxed_total,quotedTotal:taxIncluded?result.taxed_total:result.untaxed_total,quantity,currency:'CNY',taxIncluded,thicknessSource,thicknessMm,reviewLabel:result.review_label,assumptions:result.assumptions,moldType:calc.moldType,moldDefaulted:Boolean(result.mold_defaulted),
     layout:{orientation:layout.orientation,columns:layout.columns,rows:layout.rows,theoreticalCavities:layout.cavities,adoptedCavities:adopted,cavitySource:calc.cavitySource,sheetLengthCm:layout.sheetLengthCm,sheetWidthCm:layout.sheetWidthCm,occupiedLengthCm:layout.occupiedLengthCm,occupiedWidthCm:layout.occupiedWidthCm,areaCm2:layout.areaCm2,alternatives:(calc.alternatives||[]).map(item=>({orientation:item.orientation,cavities:item.cavities,sheetLengthCm:item.sheetLengthCm,sheetWidthCm:item.sheetWidthCm,areaCm2:item.areaCm2}))},
@@ -178,8 +180,9 @@ function createServer({configPath=parameterFile, password=process.env.QUOTE_PASS
       if(req.method==='GET'&&pathname==='/api/options'){
         const config = loadConfig(configPath);
         const priceTableSource = path.resolve(configPath) === parameterFile ? '内置参考表' : '自选参数表';
-        const options = { variants: variants(config), priceTableSource };
-        if (requestUrl.searchParams.get('view') === 'station') options.stationDevice = stationDevice(config);
+        const forStation = requestUrl.searchParams.get('view') === 'station';
+        const options = { variants: variants(config, forStation), priceTableSource };
+        if (forStation) options.stationDevice = stationDevice(config);
         else {
           const value = config.tax_multiplier;
           const factor = typeof value === 'number' || typeof value === 'string' ? Number(value) : NaN;

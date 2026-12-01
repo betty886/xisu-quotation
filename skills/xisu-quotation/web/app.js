@@ -135,7 +135,7 @@
     addSummaryRow('材料', variants.get(payload.variantId).label);
     if (quote.procurement) {
       const p = quote.procurement;
-      addSummaryRow('采购重量与单价', `${fmt(p.weightKg)} kg（${p.weightSource === 'actual' ? '实填' : '估算'}），${p.tier}，${fmt(p.pricePerKg)} 元/kg`);
+      addSummaryRow('采购重量与单价', `${p.weightText ?? p.weightKg} kg（${p.weightSource === 'actual' ? '实填' : '估算'}），${p.tier}，${fmt(p.pricePerKg)} 元/kg`);
     }
     if (Number.isFinite(quote.flockPricePerKg) && Number.isFinite(quote.flockDensity)) { addSummaryRow('植绒比重', fmt(quote.flockDensity, 6)); addSummaryRow('植绒材料单价', `${fmt(quote.flockPricePerKg, 4)} 元/kg`); }
     addSummaryRow(shapeNames[payload.shape], describeDimensions(payload));

@@ -41,6 +41,7 @@ let previewTimer;
 let catalogFailed = false;
 let priceTableSource = '';
 let regularMoldLengthMm = 600;
+let previousMaterialChoice = '';
 
 function addFields(id, specs) {
   const root = document.getElementById(id);
@@ -129,6 +130,11 @@ function updateFields() {
   const layout = source === 'layout';
   const autoLayout = layout && form.elements.layoutMethod.value === 'auto';
   const basis = form.elements.yieldBasis.value;
+  const densityField = form.elements.density;
+  const tableDensity = catalog.get(materialChoice.value)?.density;
+  const hasTableDensity = Number.isFinite(tableDensity);
+  densityField.required = !hasTableDensity;
+  densityField.placeholder = hasTableDensity ? `${tableDensity}（表内）` : '填写比重';
   const visible = { sheet, layout, actual: sheet && !layout, cavities: !layout,
     manualPrice: !materialChoice.value, batch: !!catalog.get(materialChoice.value)?.allowsPurchaseWeight,
     orderProfit: form.elements.profitMode.value === 'order', shiftProfit: form.elements.profitMode.value === 'shift',
@@ -303,9 +309,17 @@ async function calculate(endpoint, order) {
 
 function procurementNote(result) {
   const buy = result.procurement;
-  const basis = buy.weightSource === 'actual' ? '按本批采购 ' + formatDimension.format(buy.weightKg) + ' kg 定价' : '按本单投料定价';
-  return ['本单投料 ' + formatDimension.format(result.inputKg) + ' kg', basis, buy.tier,
-    weightRate.format(buy.pricePerKg) + ' 元/kg', priceTableSource].filter(Boolean).join(' · ');
+  const enteredBatch = buy.weightSource === 'actual';
+  const purchaseKg = buy.weightText ?? String(buy.weightKg);
+  const inputKg = enteredBatch ? formatDimension.format(result.inputKg) : purchaseKg;
+  const basis = enteredBatch ? '按本批采购 ' + purchaseKg + ' kg 定价' : '按本单投料定价';
+  let density = '';
+  if (result.density != null) {
+    density = (result.densitySource === 'manual' ? '手填比重 ' : '材料表比重 ') + result.density;
+    if (result.tableDensity != null && result.tableDensity !== result.density) density += `（表内 ${result.tableDensity}）`;
+  }
+  return ['本单投料 ' + inputKg + ' kg', basis, buy.tier, weightRate.format(buy.pricePerKg) + ' 元/kg',
+    density, priceTableSource].filter(Boolean).join(' · ');
 }
 
 function schedulePreview() {
@@ -342,7 +356,7 @@ function saveDraft(calculated = null) {
     if (field.name && (field.type !== 'radio' || field.checked)) values[field.name] = field.value;
   }
   try {
-    localStorage.setItem(draftKey, JSON.stringify({ version: 1, values, calculated, confirmedPercent,
+    localStorage.setItem(draftKey, JSON.stringify({ version: 2, values, calculated, confirmedPercent,
       extraOpen: document.getElementById('station-extra').closest('details').open }));
     draftStatus.textContent = '草稿已存本机';
   } catch { draftStatus.textContent = '当前浏览器无法保存草稿'; }
@@ -355,7 +369,7 @@ function restoreDraft() {
     if (!saved) return null;
     draft = JSON.parse(saved);
   } catch { draftStatus.textContent = '本机草稿无法读取'; return null; }
-  if (draft?.version !== 1 || !draft.values || typeof draft.values !== 'object') return null;
+  if (![1, 2].includes(draft?.version) || !draft.values || typeof draft.values !== 'object') return null;
   if (typeof draft.values.materialChoice === 'string' && draft.values.materialChoice) {
     materialChoice.add(new Option('正在核对已选材料', draft.values.materialChoice));
   }
@@ -415,7 +429,11 @@ async function loadMaterials(savedValues) {
 form.addEventListener('input', event => {
   revision++;
   if (event.target.name === 'yieldPercent') confirmedPercent = null;
-  if (event.target === materialChoice) form.elements.purchaseWeightKg.value = '';
+  if (event.target === materialChoice && materialChoice.value !== previousMaterialChoice) {
+    form.elements.purchaseWeightKg.value = '';
+    if (previousMaterialChoice) form.elements.density.value = '';
+    previousMaterialChoice = materialChoice.value;
+  }
   updateFields();
   clearQuote('填写必填项后，点击「计算报价」。');
   feedback(formError);
@@ -493,7 +511,10 @@ async function calculateQuote(restoring = false) {
     document.getElementById('station-scrap-kg').textContent = `${quote.scrapKg.toFixed(2)} kg`;
     yieldSection.style.setProperty('--good-share', quote.yieldPercent + '%');
     yieldSection.hidden = false;
-    message.textContent = `预计投料 ${quote.inputKg.toFixed(2)} kg。` +
+    const roundedKg = quote.inputKg.toFixed(2);
+    const pricedKg = quote.procurement?.weightSource === 'estimated' ? quote.procurement.weightText : null;
+    const inputKg = pricedKg && Number(pricedKg) !== Number(roundedKg) ? pricedKg : roundedKg;
+    message.textContent = `预计投料 ${inputKg} kg。` +
       (quote.loadingIncluded ? '' : '未计装运费。');
     if (quote.layout || quote.sheetSource === 'actual') showLayout(quote.layout, quote);
     const costs = quote.costs;
@@ -569,6 +590,7 @@ document.getElementById('station-new').addEventListener('click', () => {
   revision++;
   confirmedPercent = null;
   form.reset();
+  previousMaterialChoice = materialChoice.value;
   form.querySelectorAll('details').forEach(section => { section.open = false; });
   try {
     localStorage.removeItem(draftKey);
@@ -584,10 +606,19 @@ document.getElementById('station-new').addEventListener('click', () => {
 
 async function start() {
   const draft = restoreDraft();
+  previousMaterialChoice = materialChoice.value;
   updateFields();
   const initial = revision;
   await loadMaterials(draft?.values || {});
   updateFields();
+  const sheet = form.elements.sourceMode.value !== 'weight';
+  const savedDensity = form.elements.density.value.trim();
+  const selectedMaterial = catalog.get(materialChoice.value);
+  if (initial === revision && draft?.version === 1 && sheet && savedDensity && Number.isFinite(selectedMaterial?.density) && Number(savedDensity) !== selectedMaterial.density) {
+    draftStatus.textContent = '旧草稿比重待核对';
+    clearQuote(`旧草稿比重 ${savedDensity}，${selectedMaterial.label} 表内比重 ${selectedMaterial.density}。沿用手填值请点击计算，采用表内值请清空比重后计算。`);
+    return;
+  }
   schedulePreview();
   if (initial !== revision) return;
   if (draft?.calculated === 'quote') await calculateQuote(true);
