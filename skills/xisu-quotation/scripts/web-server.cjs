@@ -5,8 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const {quoteWithFlockWeight} = require('./quote.cjs');
-const {quoteStation, previewStationMaterial, StationInputError} = require('./station-quote.cjs');
-const {estimate: estimateStationLayout} = require('./station-layout.cjs');
+const {quoteStation, previewStationMaterial, estimateOrderLayout, stationDevice, StationInputError} = require('./station-quote.cjs');
 const root = path.resolve(__dirname, '..');
 const web = path.join(root, 'web');
 const parameterFile = path.join(root, 'assets', 'parameters.reference.json');
@@ -97,6 +96,7 @@ async function calculate(payload, config, options={}) {
   }
   return {referenceUnitPrice:result.taxed_unit,untaxedUnitPrice:result.untaxed_unit,total:result.taxed_total,untaxedTotal:result.untaxed_total,quotedTotal:taxIncluded?result.taxed_total:result.untaxed_total,quantity,currency:'CNY',taxIncluded,thicknessSource,thicknessMm,reviewLabel:result.review_label,assumptions:result.assumptions,moldType:calc.moldType,moldDefaulted:Boolean(result.mold_defaulted),
     layout:{orientation:layout.orientation,columns:layout.columns,rows:layout.rows,theoreticalCavities:layout.cavities,adoptedCavities:adopted,cavitySource:calc.cavitySource,sheetLengthCm:layout.sheetLengthCm,sheetWidthCm:layout.sheetWidthCm,occupiedLengthCm:layout.occupiedLengthCm,occupiedWidthCm:layout.occupiedWidthCm,areaCm2:layout.areaCm2,alternatives:(calc.alternatives||[]).map(item=>({orientation:item.orientation,cavities:item.cavities,sheetLengthCm:item.sheetLengthCm,sheetWidthCm:item.sheetWidthCm,areaCm2:item.areaCm2}))},
+    taxMultiplier:calc.materialTaxFactor,
     perSheet:{materialCost:calc.sheetMaterialCost,processingCost:calc.sheetProcessingCost,processingBase:calc.baseSheetProcessingCost,processingIncrement:calc.processingIncrement,weightKg:calc.density==null?null:layout.areaCm2*calc.thicknessMm*calc.density/10000,areaM2:calc.sheetAreaM2,pricingSheets:calc.theoreticalSheets,productionSheets:calc.productionSheets,smallOrderSheets:calc.smallOrderCount,smallOrderFee:calc.smallOrderFee},
     perPiece:{material:calc.sheetMaterialCost*calc.theoreticalSheets/quantity,processing:calc.sheetProcessingCost*calc.theoreticalSheets/quantity,smallOrder:calc.smallOrderFee/quantity,rawUntaxed,rawTaxed,untaxedUnit:result.untaxed_unit,taxedUnit:result.taxed_unit},
     ...(calc.procurement?{procurement:calc.procurement}:{}),
@@ -175,16 +175,22 @@ function createServer({configPath=parameterFile, password=process.env.QUOTE_PASS
         if(req.method==='GET'&&(pathname==='/'||pathname==='/index.html'||pathname==='/station'))return sendFile(res,req,publicFiles.get('/login.html'));
         throw new RequestError('请先输入内部口令。',undefined,401);
       }
-      if(req.method==='GET'&&pathname==='/api/options')return sendJson(res,200,{variants:variants(loadConfig(configPath))});
+      if(req.method==='GET'&&pathname==='/api/options'){
+        const config = loadConfig(configPath);
+        const priceTableSource = path.resolve(configPath) === parameterFile ? '内置参考表' : '自选参数表';
+        const options = { variants: variants(config), priceTableSource };
+        if (requestUrl.searchParams.get('view') === 'station') options.stationDevice = stationDevice(config);
+        else {
+          const value = config.tax_multiplier;
+          const factor = typeof value === 'number' || typeof value === 'string' ? Number(value) : NaN;
+          options.taxMultiplier = Number.isFinite(factor) && factor >= 1 ? factor : null;
+        }
+        return sendJson(res,200,options);
+      }
       if(req.method==='POST'&&['/api/quote','/api/station-quote','/api/station-layout','/api/station-material'].includes(pathname)){
         if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']||''))throw new RequestError('请提交JSON格式。',undefined,415);
         const body=await readJson(req);
-        if(pathname==='/api/station-layout'){
-          if(!body||typeof body!=='object'||Array.isArray(body))throw new RequestError('排模资料格式不正确。');
-          let layout;
-          try{layout=estimateStationLayout(body);}catch(error){throw new StationInputError(error.message);}
-          return sendJson(res,200,layout);
-        }
+        if(pathname==='/api/station-layout')return sendJson(res,200,estimateOrderLayout(body,loadConfig(configPath)));
         if(pathname==='/api/station-material')return sendJson(res,200,previewStationMaterial(body,loadConfig(configPath)));
         if(pathname==='/api/station-quote')return sendJson(res,200,quoteStation(body,loadConfig(configPath)));
         return sendJson(res,200,await calculate(body,loadConfig(configPath)));

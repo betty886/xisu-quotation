@@ -13,6 +13,8 @@ test('station purchase, yield choices, target selection and locally recovered qu
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'station-test-'));
   const configPath = path.join(dir, 'parameters.json');
   const config = structuredClone(reference);
+  config.tax_multiplier = 1.06;
+  config.station_machine = {max_mold_length_mm:560, max_mold_width_mm:650};
   fs.writeFileSync(configPath, JSON.stringify(config));
   const server = createServer({ configPath, password: 'test-local-only' });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -24,6 +26,12 @@ test('station purchase, yield choices, target selection and locally recovered qu
     fs.rmdirSync(dir);
   });
   const context = await browser.newContext({viewport:{width:390,height:844}});
+  await context.addInitScript(() => Object.defineProperty(navigator,'clipboard',{value:{
+    writeText: async text => {
+      if (window.copyDenied) throw new Error('clipboard unavailable');
+      window.copiedQuote = text;
+    },
+  }}));
   const url = 'http://127.0.0.1:' + server.address().port + '/station';
   let page = await context.newPage();
   const field = name => page.locator('#station-form [name="' + name + '"]');
@@ -33,6 +41,9 @@ test('station purchase, yield choices, target selection and locally recovered qu
   await page.locator('#password').fill('test-local-only');
   await page.locator('#login').click();
   await field('materialChoice').selectOption({label:'PET · 彩色'});
+  await expect(field('maxMoldLengthMm')).toHaveAttribute('max','560');
+  await expect(field('maxMoldWidthMm')).toHaveValue('650');
+  await expect(field('layoutSize').locator('[value="regular"]')).toHaveText('常规版（长 ≤ 560 mm）');
   const choices = await field('materialChoice').locator('option').allTextContents();
   assert.ok(choices.includes('镀金PET · 彩色') && !choices.some(s => /植绒|植布/.test(s)));
   for (const [name,value] of Object.entries({quantity:30000,cavities:4,pieceWeight:8,yieldPercent:80,
@@ -41,12 +52,16 @@ test('station purchase, yield choices, target selection and locally recovered qu
   }
   await expect(byId('material-hint')).toContainText('本单投料 300 kg');
   await expect(byId('material-hint')).toContainText('8.2 元/kg');
+  await expect(byId('material-hint')).toContainText('自选参数表');
   await field('purchaseWeightKg').fill('500');
   await expect(byId('material-hint')).toContainText('7.8 元/kg');
   await field('purchaseWeightKg').fill('1000');
   await expect(byId('material-hint')).toContainText('7.2 元/kg');
   await calculate();
   await expect(byId('offer-summary')).toContainText('7,875.00');
+  await byId('copy-quote').click();
+  await expect.poll(()=>page.evaluate(()=>window.copiedQuote)).toContain('材料 PET · 彩色');
+  await expect.poll(()=>page.evaluate(()=>window.copiedQuote)).not.toMatch(/采购|1,?000 kg|元\/kg|利润|排模/);
   await byId('cost-details').locator('summary').click();
   await expect(byId('cost-result')).toContainText('2,160.00');
   await field('materialChoice').selectOption({label:'PS · 白色'});
@@ -127,4 +142,33 @@ test('station purchase, yield choices, target selection and locally recovered qu
   await expect(byId('run-count')).toHaveText('5 模 · 105 件（多产 5 件）');
   await page.setViewportSize({width:320,height:740});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320);
+
+  const ordinary = await context.newPage();
+  await ordinary.goto(new URL('/',url).href);
+  await expect(ordinary.locator('#tax-mode-included')).toHaveText('含税 ×1.06');
+  await expect(ordinary.locator('#parameter-source')).toContainText('自选参数表');
+  // A freshly calculated quote owns its tax label even if the file changed since opening the page.
+  config.tax_multiplier = 1.04;
+  fs.writeFileSync(configPath,JSON.stringify(config));
+  await ordinary.locator('#variant').selectOption({label:'PET · 彩色'});
+  for (const [name,value] of Object.entries({length:20,width:10,height:2,quantity:10000,thickness:.4,'purchase-weight':650})) {
+    await ordinary.locator('#'+name).fill(String(value));
+  }
+  await ordinary.locator('label:has(#mold-male)').click();
+  await ordinary.locator('#calculate').click();
+  await expect(ordinary.locator('#tax-mode-included')).toHaveText('含税 ×1.04');
+  await ordinary.evaluate(()=>{window.copyDenied=true;});
+  await ordinary.locator('#copy-quote').click();
+  const manualCopy = ordinary.locator('#copy-status');
+  await expect(manualCopy).toContainText('含税产品总额：'+await ordinary.locator('#total-price').innerText());
+  await expect(manualCopy).toContainText('另计费用');
+  await expect(manualCopy).not.toContainText('采购');
+  await ordinary.locator('#quantity').fill('');
+  await expect(manualCopy).toHaveText('');
+  await expect(ordinary.locator('#quote-announcement')).toHaveText('');
+  config.tax_multiplier = true;
+  fs.writeFileSync(configPath,JSON.stringify(config));
+  await ordinary.reload();
+  await expect(ordinary.locator('#parameter-source')).toContainText('自选参数表');
+  await expect(ordinary.locator('#tax-mode-included')).toHaveText('含税');
 });

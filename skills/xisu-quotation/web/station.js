@@ -39,6 +39,8 @@ let currentQuote = null;
 let confirmedPercent = null;
 let previewTimer;
 let catalogFailed = false;
+let priceTableSource = '';
+let regularMoldLengthMm = 600;
 
 function addFields(id, specs) {
   const root = document.getElementById(id);
@@ -177,10 +179,10 @@ function orderInputs(report = true, layoutOnly = false) {
       const field = form.elements[name];
       if (!field.validity.valid) {
         if (report) { field.closest('details').open = true; field.reportValidity(); }
-        throw new Error('请核对设备的模具长宽上限。');
+        throw new Error(`请核对模具范围，本台设备最大长 ${form.elements.maxMoldLengthMm.max} mm、宽 ${form.elements.maxMoldWidthMm.max} mm。`);
       }
     }
-    if (order.layoutSize === 'regular') order.preferredMoldLengthMm = 600;
+    if (order.layoutSize === 'regular') order.preferredMoldLengthMm = regularMoldLengthMm;
     if (order.layoutSize === 'custom' && !order.preferredMoldLengthMm.trim()) throw new Error('请填写自定模具长度上限。');
   }
   delete order.layoutSize;
@@ -302,7 +304,8 @@ async function calculate(endpoint, order) {
 function procurementNote(result) {
   const buy = result.procurement;
   const basis = buy.weightSource === 'actual' ? '按本批采购 ' + formatDimension.format(buy.weightKg) + ' kg 定价' : '按本单投料定价';
-  return '本单投料 ' + formatDimension.format(result.inputKg) + ' kg · ' + basis + ' · ' + buy.tier + ' · ' + weightRate.format(buy.pricePerKg) + ' 元/kg';
+  return ['本单投料 ' + formatDimension.format(result.inputKg) + ' kg', basis, buy.tier,
+    weightRate.format(buy.pricePerKg) + ' 元/kg', priceTableSource].filter(Boolean).join(' · ');
 }
 
 function schedulePreview() {
@@ -374,12 +377,25 @@ function restoreDraft() {
   return draft;
 }
 
-async function loadMaterials() {
+async function loadMaterials(savedValues) {
   try {
-    const response = await fetch('/api/options');
+    const response = await fetch('/api/options?view=station');
     if (response.status === 401) { location.reload(); return; }
     if (!response.ok) throw new Error();
-    const { variants } = await response.json();
+    const { variants, priceTableSource: source, stationDevice } = await response.json();
+    priceTableSource = source || '';
+    if (stationDevice) {
+      regularMoldLengthMm = stationDevice.regularMoldLengthMm;
+      form.elements.layoutSize.querySelector('[value="regular"]').textContent = `常规版（长 ≤ ${regularMoldLengthMm} mm）`;
+      for (const name of ['maxMoldLengthMm', 'maxMoldWidthMm']) {
+        const field = form.elements[name];
+        const value = field.value;
+        const keepValue = Object.hasOwn(savedValues, name) || value !== field.defaultValue;
+        field.max = String(stationDevice[name]);
+        field.defaultValue = field.max;
+        field.value = keepValue ? value : field.defaultValue;
+      }
+    }
     const selected = materialChoice.value;
     const options = [materialChoice.options[0]];
     for (const variant of variants) {
@@ -452,9 +468,10 @@ async function calculateQuote(restoring = false) {
       schedulePreview();
       throw new Error('请先选择本次采用的成品率。');
     }
-    const quote = await calculate('station-quote', orderInputs());
+    const order = orderInputs();
+    const quote = await calculate('station-quote', order);
     if (current !== revision) return;
-    currentQuote = quote;
+    currentQuote = { quote, order };
     heading.textContent = quote.quoteBasis === 'target' ? '内部目标价' : '内部保本价';
     untaxed.textContent = quote.untaxedUnitPrice.toFixed(4);
     taxed.textContent = quote.taxedUnitPrice.toFixed(4);
@@ -521,20 +538,26 @@ async function calculateQuote(restoring = false) {
 }
 form.addEventListener('submit', event => { event.preventDefault(); calculateQuote(); });
 copyButton.addEventListener('click', async () => {
-  const quote = currentQuote;
-  const offer = quote?.customerQuote;
-  if (!offer) return;
+  const snapshot = currentQuote;
+  if (!snapshot?.quote.customerQuote) return;
+  const { quote, order } = snapshot;
+  const offer = quote.customerQuote;
   const text = [
-    '工位机吸塑参考报价', `数量 ${quote.quantity.toLocaleString('zh-CN')} 件`,
+    '工位机吸塑参考报价',
+    quote.procurement && `材料 ${quote.procurement.material} · ${quote.procurement.color}`,
+    quote.layout && `成品外形 ${order.productLengthMm} × ${order.productWidthMm} mm`,
+    quote.sheetSource && `原片厚度 ${order.thicknessMm} mm`,
+    (!quote.sheetSource || quote.yieldBasis === 'measured') && `成品单重 ${weightRate.format(quote.pieceWeight)} g`,
+    `数量 ${quote.quantity.toLocaleString('zh-CN')} 件`,
     `含税单价 ${offer.taxedUnitPrice.toFixed(4)} 元/件，含税总额 ${money(offer.taxedTotal)}`,
     `折合未税单价约 ${weightRate.format(offer.untaxedUnitPrice)} 元/件，未税总额 ${money(offer.untaxedTotal)}`,
     quote.loadingIncluded ? '' : '本报价未计装运费。',
   ].filter(Boolean).join('\n');
   try {
     await navigator.clipboard.writeText(text);
-    if (quote === currentQuote) copyStatus.textContent = '已复制报价。';
+    if (snapshot === currentQuote) copyStatus.textContent = '已复制报价。';
   } catch {
-    if (quote === currentQuote) copyStatus.textContent = '请选中以下报价复制。\n' + text;
+    if (snapshot === currentQuote) copyStatus.textContent = '请选中以下报价复制。\n' + text;
   }
 });
 document.getElementById('station-logout').addEventListener('click', async () => {
@@ -563,7 +586,7 @@ async function start() {
   const draft = restoreDraft();
   updateFields();
   const initial = revision;
-  await loadMaterials();
+  await loadMaterials(draft?.values || {});
   updateFields();
   schedulePreview();
   if (initial !== revision) return;

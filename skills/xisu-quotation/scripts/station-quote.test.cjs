@@ -3,8 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
-const { quoteStation, previewStationMaterial } = require('./station-quote.cjs');
+const { execFileSync, spawnSync } = require('node:child_process');
+const { quoteStation, previewStationMaterial, estimateOrderLayout } = require('./station-quote.cjs');
 const { estimate } = require('./station-layout.cjs');
 const { createServer } = require('./web-server.cjs');
 
@@ -178,6 +178,32 @@ test('users can enter a shorter preferred length without changing the hard limit
   assert.throws(() => estimate({ ...params, preferredMoldLengthMm: 120 }), /常规模具上限/);
 });
 
+test('the same equipment limits govern the layout CLI, the priced run and the purchase preview', () => {
+  const item = {productLengthMm:140, productWidthMm:90, gapMm:15, edgeMm:20, layoutMethod:'auto'};
+  const large = {...item, maxMoldLengthMm:860, maxMoldWidthMm:760};
+  assert.equal(estimateOrderLayout(item).cavities, 21);
+  const valid = estimateOrderLayout(large);
+  assert.deepEqual([valid.cavities,valid.moldLengthMm,valid.moldWidthMm,valid.sheetWidthMm], [35,800,760,800]);
+  const priceOrder = {...demo,...sheet,sheetSource:'layout',yieldBasis:'provided'};
+  for (const tooLarge of [{...large,maxMoldLengthMm:861},{...large,maxMoldWidthMm:761}]) {
+    assert.throws(()=>estimateOrderLayout(tooLarge), /860 mm、宽 760 mm/);
+    assert.throws(()=>quoteStation({...priceOrder,...tooLarge}), /860 mm、宽 760 mm/);
+    assert.throws(()=>previewStationMaterial({...priceOrder,...tooLarge}), /860 mm、宽 760 mm/);
+    const cli = spawnSync(process.execPath,[path.join(__dirname,'station-quote.cjs'),'--layout','-'],
+      {input:JSON.stringify(tooLarge),encoding:'utf8'});
+    assert.equal(cli.status,2);
+    assert.match(cli.stderr,/860 mm、宽 760 mm/);
+    assert.equal(cli.stdout.trim(),'');
+  }
+  assert.throws(()=>estimateOrderLayout({...item,layoutMethod:'manual',layoutAlongLength:7,layoutAlongWidth:8}), /超出模具上限/);
+  const otherMachine = {station_machine:{max_mold_length_mm:1200,max_mold_width_mm:900}};
+  assert.equal(estimateOrderLayout({...large,maxMoldLengthMm:1200,maxMoldWidthMm:900},otherMachine).cavities,56);
+  assert.throws(()=>estimateOrderLayout(item,{station_machine:{}}), /设备参数/);
+  assert.equal(estimateOrderLayout(large,{}).cavities,35);
+  const actual = quoteStation({...demo,...sheet,sheetSource:'actual',yieldBasis:'provided',sheetWidthMm:800});
+  assert.equal(actual.sheetWidthMm,800);
+});
+
 test('the local web route uses the same calculator with the existing session guard', async t => {
   const password = 'synthetic-test-only';
   const server = createServer({ password });
@@ -201,6 +227,13 @@ test('the local web route uses the same calculator with the existing session gua
   const layout = await post('/api/station-layout', layoutOrder, cookie);
   assert.equal(layout.status, 200);
   assert.deepEqual(await layout.json(), estimate(layoutOrder));
+  const oversized = {...layoutOrder,maxMoldLengthMm:1200,maxMoldWidthMm:900};
+  const pricedOversize = {...demo,...sheet,...oversized,sheetSource:'layout',yieldBasis:'provided'};
+  for (const [route,body] of [['station-layout',oversized],['station-material',pricedOversize],['station-quote',pricedOversize]]) {
+    const rejected = await post('/api/'+route,body,cookie);
+    assert.equal(rejected.status,422);
+    assert.match((await rejected.json()).error.message,/860 mm、宽 760 mm/);
+  }
   assert.equal((await post('/api/station-layout', { ...layoutOrder, gapMm: '' }, cookie)).status, 422);
   const quote = await post('/api/station-quote', demo, cookie);
   assert.equal(quote.status, 200);

@@ -29,7 +29,8 @@
     $('unit-price').textContent = '—';
     $('untaxed-unit-price').textContent = '—';
     $('total-price').textContent = '¥ —';
-    $('total-label').textContent = '本单含税产品金额';
+    $('total-label').textContent = selected('taxMode') === 'untax' ? '本单未税产品金额' : '本单含税产品金额';
+    $('quote-announcement').textContent = '';
     $('quote-status').textContent = '等待填写';
     $('result-message').textContent = '填写规格后自动计算，修改参数会重新估价。';
     $('copy-quote').disabled = true;
@@ -104,12 +105,25 @@
     if (shape === 'triangle') return `底边 ${payload.length} × 平面高 ${payload.width} × 成型高 ${payload.height} ${payload.dimensionUnit}`;
     return `${payload.length} × ${payload.width} × ${payload.height} ${payload.dimensionUnit}`;
   }
+  function showTaxMultiplier(factor) {
+    $('tax-mode-included').textContent = Number.isFinite(factor) && factor >= 1 ? `含税 ×${factor}` : '含税';
+  }
+  function thicknessLabel(quote, payload) {
+    if (quote.thicknessSource === 'height_estimate') return '按高度估算厚度';
+    if (quote.thicknessSource === 'weight_estimate') {
+      if (payload.weightBasis === 'finished') return '成品克重估算的等效厚度（非裸基材厚度）';
+      if (payload.weightBasis === 'substrate') return '裸片克重估算裸基材厚度';
+      return '按克重反推厚度';
+    }
+    return variants.get(payload.variantId).material.includes('植绒') ? '裸基材厚度' : '原片厚度';
+  }
   function renderQuote(quote, payload) {
     state.quote = quote; state.payload = payload;
-    const taxed = payload.taxIncluded !== false;
+    const taxed = quote.taxIncluded;
+    showTaxMultiplier(quote.taxMultiplier);
     $('unit-price').textContent = fmt(quote.referenceUnitPrice, 4);
     $('untaxed-unit-price').textContent = fmt(quote.untaxedUnitPrice, 4);
-    $('total-price').textContent = `¥ ${fmt(taxed ? quote.total : quote.untaxedTotal)}`;
+    $('total-price').textContent = `¥ ${fmt(quote.quotedTotal)}`;
     $('total-label').textContent = `${fmt(quote.quantity, 0)} 件 · ${taxed ? '含税' : '未税'}产品金额`;
     $('quote-status').textContent = quote.reviewLabel || '参考报价';
     $('untaxed-option').classList.toggle('is-selected', !taxed);
@@ -127,8 +141,7 @@
     addSummaryRow(shapeNames[payload.shape], describeDimensions(payload));
     if (payload.weightG) addSummaryRow(payload.weightBasis === 'substrate' ? '植绒前裸片单件克重' : payload.weightBasis === 'finished' ? '植绒后成品单件克重' : '成品单件克重', `${payload.weightG} g`);
     if (quote.thicknessSource !== 'not_required' && Number.isFinite(quote.thicknessMm)) {
-      const label = quote.thicknessSource === 'height_estimate' ? '按高度估算厚度' : quote.thicknessSource === 'weight_estimate' ? (currentVariant().material.includes('植绒') ? (payload.weightBasis === 'finished' ? '成品克重估算的等效厚度（非裸基材厚度）' : '裸片克重估算裸基材厚度') : '按克重反推厚度') : currentVariant().material.includes('植绒') ? '裸基材厚度' : '原片厚度';
-      addSummaryRow(label, `${fmt(quote.thicknessMm, 3)} mm（${fmt(quote.thicknessMm * 100, 2)} 丝）`);
+      addSummaryRow(thicknessLabel(quote, payload), `${fmt(quote.thicknessMm, 3)} mm（${fmt(quote.thicknessMm * 100, 2)} 丝）`);
     }
     const moldName = quote.moldType === 'female' ? '阴模' : '阳模';
     addSummaryRow('模具', `${moldName}${quote.moldDefaulted ? `（未填写，按${moldName}）` : ''}`);
@@ -136,7 +149,7 @@
     $('spec-summary').hidden = false;
     $('result-notes').replaceChildren(...quote.notes.map(paragraph));
     $('copy-quote').disabled = false;
-    $('quote-announcement').textContent = `未税参考价每件 ${fmt(quote.untaxedUnitPrice, 4)} 元，含税参考价每件 ${fmt(quote.referenceUnitPrice, 4)} 元，总金额 ${fmt(quote.total)} 元。`;
+    $('quote-announcement').textContent = `未税参考价每件 ${fmt(quote.untaxedUnitPrice, 4)} 元，含税参考价每件 ${fmt(quote.referenceUnitPrice, 4)} 元，${taxed ? '含税' : '未税'}总金额 ${fmt(quote.quotedTotal)} 元。`;
   }
   function fillRows(element, rows) {
     element.replaceChildren();
@@ -191,7 +204,7 @@
       const result = await response.json();
       if (requestId !== state.sequence) return;
       if (!response.ok) { showError(result.error || {}, explicit); return; }
-      if (![result.referenceUnitPrice, result.untaxedUnitPrice, result.total].every(value => Number.isFinite(value) && value > 0) || !Array.isArray(result.notes)) throw new Error('Invalid response');
+      if (![result.referenceUnitPrice, result.untaxedUnitPrice, result.quotedTotal].every(value => Number.isFinite(value) && value > 0) || !Array.isArray(result.notes)) throw new Error('Invalid response');
       renderQuote(result, payload);
       if (explicit && window.matchMedia('(max-width: 700px)').matches) {
         document.activeElement?.blur();
@@ -279,18 +292,23 @@
     if (!state.quote || !state.payload) return;
     const quote = state.quote, payload = state.payload, requestId = state.sequence;
     const material = variants.get(payload.variantId).label;
-    const thicknessLabel = quote.thicknessSource === 'height_estimate' ? '按高度估算厚度' : quote.thicknessSource === 'weight_estimate' ? (currentVariant().material.includes('植绒') ? (payload.weightBasis === 'finished' ? '成品克重估算的等效厚度（非裸基材厚度）' : '裸片克重估算裸基材厚度') : '按克重反推厚度') : currentVariant().material.includes('植绒') ? '裸基材厚度' : '原片厚度';
-    const thicknessText = quote.thicknessSource !== 'not_required' && Number.isFinite(quote.thicknessMm) ? `${thicknessLabel}：${fmt(quote.thicknessMm, 3)} mm（${fmt(quote.thicknessMm * 100, 2)} 丝）` : '按面积报价';
+    const thicknessText = quote.thicknessSource !== 'not_required' && Number.isFinite(quote.thicknessMm) ? `${thicknessLabel(quote, payload)}：${fmt(quote.thicknessMm, 3)} mm（${fmt(quote.thicknessMm * 100, 2)} 丝）` : '按面积报价';
     const weightLabel = payload.weightBasis === 'substrate' ? '植绒前裸片单件克重' : payload.weightBasis === 'finished' ? '植绒后成品单件克重' : '成品单件克重';
     const measurement = payload.weightG ? `${weightLabel}：${payload.weightG} g\n${thicknessText}` : thicknessText;
-    const layoutLine = quote.layout ? `排版：${quote.layout.orientation}，${quote.layout.columns}×${quote.layout.rows}，${quote.layout.theoreticalCavities} 穴，片材 ${fmt(quote.layout.sheetLengthCm, 2)}×${fmt(quote.layout.sheetWidthCm, 2)} cm` : '';
     const copiedMold = quote.moldType === 'female' ? '阴模' : '阳模';
-    const text = ['吸塑定制参考报价', quote.reviewLabel, `材料：${material}`, `规格：${shapeNames[payload.shape]}，${describeDimensions(payload)}`, measurement, `模具：${copiedMold}${quote.moldDefaulted ? `（未填写，按${copiedMold}）` : ''}`, layoutLine, `数量：${fmt(quote.quantity, 0)} 件`, `未税参考单价：¥ ${fmt(quote.untaxedUnitPrice, 4)} / 件`, `含税参考单价：¥ ${fmt(quote.referenceUnitPrice, 4)} / 件`, `${payload.taxIncluded === false ? '未税' : '含税'}产品总额：¥ ${fmt(payload.taxIncluded === false ? quote.untaxedTotal : quote.total)}`, `另计费用：${quote.exclusions.join('、')}`, ...quote.notes, `报价时间：${new Date().toLocaleString('zh-CN', {hour12: false})}`].filter(Boolean).join('\n');
+    const text = [
+      '吸塑定制参考报价', quote.reviewLabel, `材料：${material}`,
+      `规格：${shapeNames[payload.shape]}，${describeDimensions(payload)}`, measurement,
+      `模具：${copiedMold}${quote.moldDefaulted ? '（暂定）' : ''}`, `数量：${fmt(quote.quantity, 0)} 件`,
+      `未税参考单价：¥ ${fmt(quote.untaxedUnitPrice, 4)} / 件`, `含税参考单价：¥ ${fmt(quote.referenceUnitPrice, 4)} / 件`,
+      `${quote.taxIncluded ? '含税' : '未税'}产品总额：¥ ${fmt(quote.quotedTotal)}`,
+      `另计费用：${quote.exclusions.join('、')}`, `报价时间：${new Date().toLocaleString('zh-CN', {hour12: false})}`,
+    ].filter(Boolean).join('\n');
     try {
       await navigator.clipboard.writeText(text);
       if (requestId === state.sequence) $('copy-status').textContent = '报价信息已复制';
     } catch {
-      if (requestId === state.sequence) $('copy-status').textContent = '复制未成功，请允许浏览器使用剪贴板后重试';
+      if (requestId === state.sequence) $('copy-status').textContent = '请选中以下报价复制。\n' + text;
     }
   });
   async function loadOptions() {
@@ -299,6 +317,9 @@
       if (!response.ok) throw new Error('Options unavailable');
       const options = await response.json();
       if (!Array.isArray(options.variants) || !options.variants.length) throw new Error('No materials');
+      showTaxMultiplier(options.taxMultiplier);
+      $('parameter-source').textContent = '当前价表 · ' + options.priceTableSource;
+      $('parameter-source').hidden = !options.priceTableSource;
       $('variant').replaceChildren(new Option('请选择材质与颜色', ''));
       const groups = new Map();
       for (const variant of options.variants) {

@@ -45,7 +45,33 @@ function reader(order) {
   };
 }
 
-function productionRun(order, read) {
+function stationDevice(config = reference) {
+  const device = config.station_machine === undefined ? reference.station_machine : config.station_machine;
+  const length = device?.max_mold_length_mm;
+  const width = device?.max_mold_width_mm;
+  if (![length, width].every(v => Number.isFinite(v) && v >= 1 && v <= 1e6)) {
+    throw new StationInputError('请在工位机设备参数中填写有效的模具最大长、宽（mm）。');
+  }
+  return { maxMoldLengthMm: length, maxMoldWidthMm: width, regularMoldLengthMm: Math.min(length, 600) };
+}
+
+function estimateOrderLayout(order, config = reference) {
+  if (!order || typeof order !== 'object' || Array.isArray(order)) throw new StationInputError('排模资料须为 JSON 对象。');
+  const device = stationDevice(config);
+  const blank = value => value == null || (typeof value === 'string' && !value.trim());
+  if (Number(order.maxMoldLengthMm) > device.maxMoldLengthMm || Number(order.maxMoldWidthMm) > device.maxMoldWidthMm) {
+    throw new StationInputError(`本台设备的模具上限为长 ${device.maxMoldLengthMm} mm、宽 ${device.maxMoldWidthMm} mm，请缩小排模范围。`);
+  }
+  let input = order;
+  if (blank(order.maxMoldLengthMm) && blank(order.maxMoldWidthMm)) {
+    input = { ...order, maxMoldLengthMm: device.maxMoldLengthMm, maxMoldWidthMm: device.maxMoldWidthMm };
+    if (order.layoutMethod === 'auto' && blank(order.preferredMoldLengthMm)) input.preferredMoldLengthMm = device.regularMoldLengthMm;
+  }
+  try { return estimate(input); }
+  catch (error) { throw new StationInputError(error.message); }
+}
+
+function productionRun(order, read, config) {
   const quantity = read('quantity', '订单数量', count);
   const mode = order.mode ?? 'weight';
   const basis = mode === 'weight' ? 'provided' : order.yieldBasis ?? 'measured';
@@ -57,11 +83,7 @@ function productionRun(order, read) {
   if (sheetSource !== null && !['actual', 'layout'].includes(sheetSource)) {
     throw new StationInputError('请选择拉片尺寸来源。');
   }
-  let layout = null;
-  if (sheetSource === 'layout') {
-    try { layout = estimate(order); }
-    catch (error) { throw new StationInputError(error.message); }
-  }
+  const layout = sheetSource === 'layout' ? estimateOrderLayout(order, config) : null;
   const cavities = layout?.cavities ?? read('cavities', '每模件数', count);
   let sheetArea;
   let sheetLengthMm = null;
@@ -126,13 +148,13 @@ function catalogPurchase(order, inputKg, config) {
 }
 
 function previewStationMaterial(order, config = reference) {
-  const run = productionRun(order, reader(order));
+  const run = productionRun(order, reader(order), config);
   return { inputKg: run.inputKg, procurement: catalogPurchase(order, run.inputKg, config) };
 }
 
 function quoteStation(order, config = reference) {
   const read = reader(order);
-  const run = productionRun(order, read);
+  const run = productionRun(order, read, config);
   const { quantity, cavities, cycles, inputKg, scrapKg, pieceWeight } = run;
 
   const seconds = read('cycleSeconds', '每模秒数', positive);
@@ -215,17 +237,17 @@ if (require.main === module) {
     const offset = layoutOnly ? 3 : 2;
     const input = process.argv[offset];
     const configPath = process.argv[offset + 1];
-    if (!input || process.argv.length > offset + (layoutOnly ? 1 : 2)) throw new StationInputError('用法：node scripts/station-quote.cjs [--layout] 订单.json [参数.json]；用 - 从标准输入读取。');
+    if (!input || process.argv.length > offset + 2) throw new StationInputError('用法：node scripts/station-quote.cjs [--layout] 订单.json [参数.json]；用 - 从标准输入读取。');
     let order;
     try { order = JSON.parse(fs.readFileSync(input === '-' ? 0 : input, 'utf8').replace(/^\uFEFF/, '')); }
     catch { throw new StationInputError('请提供有效的 JSON 文件或标准输入。'); }
     if (!order || typeof order !== 'object' || Array.isArray(order)) throw new StationInputError('请提供 JSON 对象。');
     const config = configPath ? JSON.parse(fs.readFileSync(configPath, 'utf8').replace(/^\uFEFF/, '')) : reference;
-    console.log(JSON.stringify(layoutOnly ? estimate(order) : quoteStation(order, config), null, 2));
+    console.log(JSON.stringify(layoutOnly ? estimateOrderLayout(order, config) : quoteStation(order, config), null, 2));
   } catch (error) {
     console.error(error.message);
     process.exitCode = 2;
   }
 }
 
-module.exports = { quoteStation, previewStationMaterial, StationInputError };
+module.exports = { quoteStation, previewStationMaterial, estimateOrderLayout, stationDevice, StationInputError };

@@ -10,7 +10,7 @@
 | 拉片尺寸来源 | `sheetSource` 填 `actual`（直接填写，默认）或 `layout`（按单件尺寸排模） |
 | 已知实际拉片 | `sheetLengthMm` 拉片长 mm，`sheetWidthMm` 拉片宽 mm |
 | 根据产品排模 | `productLengthMm`、`productWidthMm` 为单件外部长宽 mm。填 `gapMm` 件间净距和 `edgeMm` 模具每边留量，单位 mm |
-| 排模方式 | `layoutMethod` 填 `manual` 时填 `layoutAlongLength`、`layoutAlongWidth`；填 `auto` 时填 `maxMoldLengthMm`、`maxMoldWidthMm`，可用 `preferredMoldLengthMm` 给常规版设更短的长度上限。允许整体旋转 90° 时，`layoutOrientation` 可填 `compare` |
+| 排模方式 | `layoutMethod` 为 `manual` 时填 `layoutAlongLength`、`layoutAlongWidth`。选 `auto` 可直接使用常规版，或成对填写 `maxMoldLengthMm`、`maxMoldWidthMm` 指定设备以内的排模范围。`preferredMoldLengthMm` 可进一步限制模具长度。允许整体旋转 90° 时，`layoutOrientation` 可填 `compare` |
 | 片材参数 | `thicknessMm` 原片厚度 mm，`density` 原片比重 g/cm³ |
 | 拉片模式的成品率 | `yieldBasis` 填 `measured`（实测克重，输入 `pieceWeight`）、`projection`（单件裁切投影面积，输入 `pieceAreaCm2`，单位 cm²）或 `provided`（直接输入 `yieldPercent`） |
 | 有效产能 | `cycleSeconds` 秒/模，`shiftHours` 每班有效工时 |
@@ -30,8 +30,8 @@
 
 整单成本为原料采购减废料回收收入，加班费与本单其他费用。每班目标净利乘计费班次后，计入整单目标。例如耗时 2.5 班，按工时计 2.5 班，按整班计 3 班。保本价或目标价按元/件向上取四位小数。用该单价除以成品单件克重得元/克，再乘 1000 得元/公斤。含税价和未税价分别折算。
 
-网页登录后切换到「工位机报价」。用自动排模时，默认采用设备长 860 mm、宽 760 mm，可按设备缩小。选常规版时模具长最多 600 mm，选大版时按设备长上限计算。「仅计算排模与拉片」只需填写排模资料。
+网页登录后切换到「工位机报价」。内置设备的模具最大长 860 mm、宽 760 mm，常规版长最多 600 mm。换设备时在自己的参数表 `station_machine` 中填写 `max_mold_length_mm` 和 `max_mold_width_mm`。聊天和网页都用这台设备的上限校验排模。大版可用到设备上限，常规自动排模同时受 600 mm 和设备长度限制。设备上限约束模具，推算拉片宽仍为模具宽加 40 mm。「仅计算排模与拉片」只需填写排模资料。
 
 填写客户出价后，材料毛利为客户未税收入减材料净成本，整单利润再扣所填生产和其他费用。装运费留空时，利润和对客报价均注明未计装运费。填写「我方对客价」并计算后可复制客户报价。网页在本机浏览器保存当前一份草稿，重新打开会用当前参数重算已完成报价。「新建报价」可清空这份草稿。
 
-在技能目录运行 `node scripts/station-quote.cjs 订单.json`，也可用 `-` 从标准输入传入 JSON。使用自有采购参数时运行 `node scripts/station-quote.cjs 订单.json 参数.json`。只核算模具与拉片尺寸时可运行 `node scripts/station-quote.cjs --layout 排模.json`。聊天、命令行与本机网页使用同一工位机计算程序。
+在技能目录运行 `node scripts/station-quote.cjs 订单.json`，也可用 `-` 从标准输入传入 JSON。使用自有参数时运行 `node scripts/station-quote.cjs 订单.json 参数.json`。只算排模时用 `node scripts/station-quote.cjs --layout 排模.json`，末尾同样可指定自有参数文件。
