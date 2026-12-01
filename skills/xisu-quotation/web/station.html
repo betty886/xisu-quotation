@@ -76,7 +76,9 @@
         </section>
         <section class="station-card" aria-labelledby="station-operation-title">
           <h2 id="station-operation-title">订单与产能</h2>
-          <div class="station-grid station-triple" id="station-capacity"></div>
+          <div class="station-grid station-triple" id="station-capacity">
+            <label class="field station-wide">品名或货号（选填）<input name="productName" type="text" autocomplete="off" placeholder="显示在客户报价上"></label>
+          </div>
         </section>
         <section class="station-card" aria-labelledby="station-costs-title">
           <h2 id="station-costs-title">费用与税点</h2>
@@ -146,6 +148,7 @@
         </details>
         <div class="station-results-section station-copy" id="station-copy-actions" hidden>
           <p id="station-offer-summary"></p>
+          <p id="station-offer-profit" hidden></p>
           <a href="#station-form" class="station-edit-link">修改参数</a>
           <button id="station-copy-quote" type="button" class="secondary-button" disabled>复制对客报价</button>
           <span id="station-copy-status" role="status"></span>

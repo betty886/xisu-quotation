@@ -168,6 +168,7 @@ const asPercent = ratio => Number((ratio * 100).toPrecision(12));
 
 function orderInputs(report = true, layoutOnly = false) {
   const order = Object.fromEntries(new FormData(form));
+  delete order.productName;
   if (order.materialChoice && !layoutOnly) {
     const material = catalog.get(order.materialChoice);
     if (!material) throw new Error('当前材料表没有这个选项，请重新选择采购材料。');
@@ -487,9 +488,10 @@ async function calculateQuote(restoring = false) {
       throw new Error('请先选择本次采用的成品率。');
     }
     const order = orderInputs();
+    const productName = form.elements.productName.value.trim();
     const quote = await calculate('station-quote', order);
     if (current !== revision) return;
-    currentQuote = { quote, order };
+    currentQuote = { quote, order, productName };
     heading.textContent = quote.quoteBasis === 'target' ? '内部目标价' : '内部保本价';
     untaxed.textContent = quote.untaxedUnitPrice.toFixed(4);
     taxed.textContent = quote.taxedUnitPrice.toFixed(4);
@@ -533,6 +535,7 @@ async function calculateQuote(restoring = false) {
     ]);
     costDetails.hidden = false;
     if (quote.sale) {
+      profitSection.querySelector('h3').textContent = '按客户含税出价 ' + Number(order.sellingPrice) + ' 元/件测算利润';
       showRows('station-profit-result', [
         ['未税销售收入', money(quote.sale.untaxedRevenue)],
         ['材料毛利', money(quote.sale.materialGrossProfit)],
@@ -546,6 +549,15 @@ async function calculateQuote(restoring = false) {
     document.getElementById('station-offer-summary').textContent = offer
       ? '我方对客含税总额 ' + money(offer.taxedTotal)
       : '填写「我方对客价」后可复制给客户。';
+    const offerProfit = document.getElementById('station-offer-profit');
+    const net = quote.offerNetProfit;
+    offerProfit.hidden = !offer || !Number.isFinite(net);
+    if (!offerProfit.hidden) {
+      const loss = net <= -0.005;
+      const outcome = Math.abs(net) < 0.005 ? '持平' : (loss ? '亏损 ' : '盈利 ') + money(Math.abs(net));
+      offerProfit.textContent = '按我方报价，整单预计' + outcome + (quote.loadingIncluded ? '' : '（未计装运费）');
+      offerProfit.classList.toggle('is-loss', loss);
+    }
     copyButton.disabled = !offer;
     if (offer) copyButton.textContent = '复制对客报价 · ' + offer.taxedUnitPrice.toFixed(4) + ' 元/件';
     if (restoring) draftStatus.textContent = '已恢复草稿并重新计价';
@@ -565,10 +577,11 @@ form.addEventListener('submit', event => { event.preventDefault(); calculateQuot
 copyButton.addEventListener('click', async () => {
   const snapshot = currentQuote;
   if (!snapshot?.quote.customerQuote) return;
-  const { quote, order } = snapshot;
+  const { quote, order, productName } = snapshot;
   const offer = quote.customerQuote;
   const text = [
     '工位机吸塑参考报价',
+    productName && `品名或货号 ${productName}`,
     quote.procurement && `材料 ${quote.procurement.material} · ${quote.procurement.color}`,
     quote.layout && `成品外形 ${order.productLengthMm} × ${order.productWidthMm} mm`,
     quote.sheetSource && `原片厚度 ${order.thicknessMm} mm`,

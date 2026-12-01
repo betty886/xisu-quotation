@@ -17,6 +17,25 @@ const demo = {
 };
 const sheet = { mode: 'sheet', sheetLengthMm: 400, sheetWidthMm: 250, thicknessMm: 0.4, density: 1 };
 
+test('profit at our offered price uses the outgoing settlement and only the costs entered', () => {
+  const order = {quantity:10000, cavities:4, pieceWeight:20, yieldPercent:80, shiftHours:10,
+    cycleSeconds:12, shiftCost:600, materialPrice:8, scrapPrice:0, loadingCost:100,
+    taxPercent:10, sellingPrice:.33, offerTaxedUnit:.253, targetProfit:200};
+  const q = quoteStation(order);
+  assert.equal(q.sale.netProfit, 400);
+  assert.equal(q.costs.total, 2600);
+  assert.equal(q.customerQuote.taxedTotal, 2530);
+  assert.equal(q.offerNetProfit, -300);
+  const offerOnly = quoteStation({...order, quantity:12000, sellingPrice:null, loadingCost:null});
+  assert.equal(offerOnly.loadingIncluded, false);
+  assert.equal(offerOnly.sale, null);
+  assert.equal(offerOnly.offerNetProfit, -240);
+  assert.equal(quoteStation({...order, offerTaxedUnit:null}).offerNetProfit, null);
+  const samePrice = quoteStation({...order, quantity:641, sellingPrice:.263, offerTaxedUnit:.263});
+  assert.equal(samePrice.sale.untaxedRevenue, samePrice.customerQuote.untaxedTotal);
+  assert.equal(samePrice.offerNetProfit, samePrice.sale.netProfit);
+});
+
 test('an order fitting the last cycle of a shift is charged just one shift', () => {
   const order = { ...demo, quantity: 32000, cycleSeconds: 5.4, shiftHours: 12, shiftBilling: 'whole',
     targetProfit: null, targetProfitPerShift: 100 };

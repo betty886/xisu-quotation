@@ -230,7 +230,16 @@ function quoteStation(order, config = reference) {
   const untaxedUnitPrice = roundUp(quoteBase);
   const taxedUnitPrice = roundUp(quoteBase * taxFactor);
   const total = unit => moneyProduct([unit, quantity]);
-  const untaxedRevenue = sellingPrice === null ? null : sellingPrice * quantity / taxFactor;
+  function settlePrice(unit) {
+    if (unit === null) return null;
+    const taxedTotal = total(unit);
+    return {
+      taxedUnitPrice: unit, taxedTotal, untaxedUnitPrice: unit / taxFactor,
+      untaxedTotal: moneyProduct([taxedTotal, 100], 100 + taxPercent),
+    };
+  }
+  const customerQuote = settlePrice(offer);
+  const untaxedRevenue = settlePrice(sellingPrice)?.untaxedTotal ?? null;
   const result = {
     ...run, currency: 'CNY', untaxedUnitPrice, taxedUnitPrice,
     untaxedTotal: total(untaxedUnitPrice), taxedTotal: total(taxedUnitPrice),
@@ -241,10 +250,8 @@ function quoteStation(order, config = reference) {
       untaxedPerG: untaxedUnitPrice / pieceWeight, taxedPerG: taxedUnitPrice / pieceWeight,
       untaxedPerKg: untaxedUnitPrice / pieceWeight * 1000, taxedPerKg: taxedUnitPrice / pieceWeight * 1000,
     },
-    customerQuote: offer === null ? null : {
-      taxedUnitPrice: offer, taxedTotal: total(offer),
-      untaxedUnitPrice: offer / taxFactor, untaxedTotal: moneyProduct([total(offer),100],100 + taxPercent),
-    },
+    customerQuote,
+    offerNetProfit: customerQuote === null ? null : customerQuote.untaxedTotal - cost,
     costs: { materialPurchase, scrapRevenue, materialNet, production, packaging, loading, mold, other, total: cost },
     sale: untaxedRevenue === null ? null : {
       untaxedRevenue, materialGrossProfit: untaxedRevenue - materialNet, netProfit: untaxedRevenue - cost,

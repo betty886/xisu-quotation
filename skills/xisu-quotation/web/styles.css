@@ -307,6 +307,8 @@ dialog{border:1px solid var(--line);border-radius:16px;padding:28px;max-width:66
 .station-copy .secondary-button { flex: 1; }
 .station-copy .secondary-button:disabled { color: #607080; background: #f1f3f5; border-color: #d4dce3; cursor: default; }
 #station-offer-summary { flex-basis: 100%; margin: 0; color: var(--station-dark); font-size: 13px; }
+#station-offer-profit { flex-basis: 100%; margin: 0; font-size: 14px; font-weight: 600; }
+#station-offer-profit.is-loss { color: var(--error); }
 #copy-status, #station-copy-status { white-space: pre-line; overflow-wrap: anywhere; }
 .station-draft-tools { margin-left: auto; display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
 .station-draft-tools .text-button { margin: 0; padding: 4px 8px; min-height: 34px; font-size: 13px; }
