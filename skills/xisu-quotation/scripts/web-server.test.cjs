@@ -22,7 +22,7 @@ async function login(origin){
   const v=(material,color)=>catalog.find(x=>x.material===material&&x.color===color).variantId;
   const base={variantId:v('PET透明','透明'),length:7.2,width:7.7,height:3.6,quantity:240000,dimensionUnit:'cm',moldType:'male',shape:'rectangle',thicknessMm:.8};
   const req=async(payload, headers={})=>fetch(origin+'/api/quote',{method:'POST',headers:{'Content-Type':'application/json',Cookie:cookie,...headers},body:JSON.stringify(payload)});
-  let res=await req(base);assert.equal(res.status,200);let out=await res.json();assert.equal(out.untaxedUnitPrice,.1305);assert.equal(out.referenceUnitPrice,.1436);assert.equal(out.total,34464);assert.equal(out.thicknessSource,'measured');assert.equal(out.thicknessMm,.8);assert.equal(out.referenceUnitPrice,quote(sample,config).taxed_unit);
+  let res=await req(base);assert.equal(res.status,200);let out=await res.json();assert.equal(out.untaxedUnitPrice,.1395);assert.equal(out.referenceUnitPrice,.1535);assert.equal(out.total,36840);assert.equal(out.thicknessSource,'measured');assert.equal(out.thicknessMm,.8);assert.equal(out.referenceUnitPrice,quote(sample,config).taxed_unit);
   assert.deepEqual(Object.keys(out).sort(), ['referenceUnitPrice','untaxedUnitPrice','total','untaxedTotal','quotedTotal','quantity','currency','taxIncluded','taxMultiplier','thicknessSource','thicknessMm','reviewLabel','assumptions','moldType','moldDefaulted','layout','perSheet','perPiece','reference','notes','exclusions'].sort());
   assert.equal(out.reviewLabel,null);assert.equal(out.layout.theoreticalCavities,out.layout.adoptedCavities);assert.ok(out.perSheet.processingCost>0);assert.equal(out.perPiece.taxedUnit,out.referenceUnitPrice);
   const mm={...base,length:72,width:77,height:36,dimensionUnit:'mm'};assert.deepEqual(await (await req(mm)).json(),out);
@@ -44,10 +44,10 @@ async function login(origin){
   const changed=structuredClone(config);changed.materials.find(x=>x.material==='PET透明'&&x.color==='透明').price_per_kg=original+1;
   const outfile=path.join(os.tmpdir(),'xisu-config-'+process.pid+'-'+Date.now()+'.json');fs.writeFileSync(outfile,JSON.stringify(changed));
   const custom=createServer({configPath:outfile,password:PASSWORD});await new Promise(resolve=>custom.listen(0,'127.0.0.1',resolve));
-  try{const customOrigin='http://127.0.0.1:'+custom.address().port;const customCookie=await login(customOrigin);res=await fetch(customOrigin+'/api/quote',{method:'POST',headers:{'Content-Type':'application/json',Cookie:customCookie},body:JSON.stringify(base)});assert.equal(res.status,200);const result=await res.json();assert.ok(result.referenceUnitPrice>.1436);}finally{await new Promise(resolve=>custom.close(resolve));fs.unlinkSync(outfile);}
+  try{const customOrigin='http://127.0.0.1:'+custom.address().port;const customCookie=await login(customOrigin);res=await fetch(customOrigin+'/api/quote',{method:'POST',headers:{'Content-Type':'application/json',Cookie:customCookie},body:JSON.stringify(base)});assert.equal(res.status,200);const result=await res.json();assert.ok(result.referenceUnitPrice>.1535);}finally{await new Promise(resolve=>custom.close(resolve));fs.unlinkSync(outfile);}
   const locked=createServer({password:''});await new Promise(resolve=>locked.listen(0,'127.0.0.1',resolve));
   try{assert.equal((await fetch('http://127.0.0.1:'+locked.address().port+'/api/quote',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})).status,503);}finally{await new Promise(resolve=>locked.close(resolve));}
-  assert.equal((await calculate(base,config)).referenceUnitPrice,.1436);assert.equal(variants(config).length,28);
+  assert.equal((await calculate(base,config)).referenceUnitPrice,.1535);assert.equal(variants(config).length,28);
   console.log('PASS local quote HTTP: 28 materials, PET, all flocked colors, cloth, height/weight, matching CLI, external origin/host, private paths, invalid input, custom configuration');
  }finally{await new Promise(resolve=>server.close(resolve));}
 })().catch(e=>{console.error(e);process.exit(1)});

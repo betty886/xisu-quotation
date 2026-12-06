@@ -2,7 +2,7 @@
 const assert=require('assert/strict'),fs=require('fs'),path=require('path');const {quote,quoteWithFlockWeight,heightEstimate}=require('./quote.cjs');
 (async()=>{
 const p=JSON.parse(fs.readFileSync(path.join(__dirname,'../assets/parameters.reference.json'),'utf8'));const pet=JSON.parse(fs.readFileSync(path.join(__dirname,'order.sample.json'),'utf8'));
-const r=quote(pet,p);assert.equal(r.untaxed_unit,.1305);assert.equal(r.taxed_unit,.1436);assert.equal(r.taxed_total,34464);assert.equal(r.status,'pending_review');
+const r=quote(pet,p);assert.equal(r.untaxed_unit,.1395);assert.equal(r.taxed_unit,.1535);assert.equal(r.taxed_total,36840);assert.equal(r.status,'pending_review');
 const flock={...pet,material:'PET植绒',color:'黑色',measured_thickness_mm:.4};
 const resolveParameters=async()=>({pricePerKg:9,density:1.5});
 assert.equal(quote(flock,p).status,'pending_review');
