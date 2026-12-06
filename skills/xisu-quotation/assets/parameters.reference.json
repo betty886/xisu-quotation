@@ -186,10 +186,10 @@
     {
       "material": "PET透明",
       "color": "透明",
-      "price_per_kg": 7,
+      "price_per_kg": 7.6,
       "density_g_cm3": 1.4,
       "processing_base_per_sheet": 0.6,
-      "price_date": "2026-08-08",
+      "price_date": "2026-12-06",
       "price_confirmed": false
     },
     {

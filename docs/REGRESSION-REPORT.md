@@ -8,7 +8,9 @@ The quoted unit prices and totals in the current fixture sections of this report
 
 Actual factory operating parameters must be maintained and checked separately in a private configuration. The public fixture's 1.1 is the current internal quotation tax-inclusive multiplier; other operating rules still come from the configuration in use. A cloned configuration with synthetic `tax_multiplier: 1.2` (distinct from the public 1.1) is used only as an **isolated synthetic tax fixture** to verify that the engine reads the supplied value without modifying the public profile. It does not declare a second tax rule or quote a factory price. This update changes only the public tax multiplier and the tax-inclusive amounts that follow from it. Material prices, machine parameters, margin defaults, and the production calculation formula stay as they were. Public test prices must not be copied into a factory quotation without validating the complete private configuration and order conditions.
 
-The 2026-11-06 review recorded later in this file used the previous public multiplier 1.08. Under that multiplier the white PET tax-inclusive unit was 0.2144 and the total was 2144; the transparent PET sample tax-inclusive unit was 0.1410 and the total was 33840. Those figures describe that review. With the current public multiplier 1.1, the same untaxed costs produce a white PET tax-inclusive unit of **0.2184** and a total of **2184**, and a transparent PET sample tax-inclusive unit of **0.1436** and a total of **34464**. Untaxed unit prices are unchanged.
+The 2026-11-06 review recorded later in this file used the previous public multiplier 1.08. Under that multiplier the white PET tax-inclusive unit was 0.2144 and the total was 2144; the transparent PET sample tax-inclusive unit was 0.1410 and the total was 33840. Those figures describe that review. With the public multiplier 1.1 and the then-current transparent PET price of 7 yuan/kg, the same untaxed costs produce a white PET tax-inclusive unit of **0.2184** and a total of **2184**, and a transparent PET sample tax-inclusive unit of **0.1436** and a total of **34464**. Untaxed unit prices were unchanged by that tax-only update.
+
+On 2026-12-06 the transparent PET reference price (`PET透明` / `透明`) changed from 7 to 7.6 yuan/kg. That row has no purchase-weight surcharge, so 7.6 applies below 500 kg, from 500 kg, and from 1000 kg. Re-running `scripts/order.sample.json` on the updated public reference file produces an untaxed unit of **0.1395**, a tax-inclusive unit of **0.1535**, an untaxed total of **33480**, and a tax-inclusive total of **36840**, status `pending_review`. The 0.1305 / 0.1436 / 34464 figures in this report are the previous 7 yuan/kg sample. White PET and the tax multiplier 1.1 are unchanged.
 
 ## Original suite record — 2026-11-04
 
@@ -62,7 +64,7 @@ Coverage confirmed by reading those scripts:
 
 | Script | What it checks |
 |---|---|
-| `quote.test.cjs` | Sample PET transparent order (untaxed 0.1305 / tax-inclusive 0.1436), flock reference parameters, cloth layout, height estimate, weight, invalid input |
+| `quote.test.cjs` | Sample PET transparent order at the then-current 7 yuan/kg (untaxed 0.1305 / tax-inclusive 0.1436; the live assertion after 2026-12-06 is 0.1395 / 0.1535), flock reference parameters, cloth layout, height estimate, weight, invalid input |
 | `flock-weight.test.cjs` | Fixed flock price and density, finished vs substrate weight, custom config, offline module call in a child `node -e` process |
 | `rules.test.cjs` | Tax factor, processing tiers, layout, small-order fees, rounding, height estimate, flock, invalid input, white PET regression, 触感/镀金 base fee read from config |
 | `web-server.test.cjs` | Local HTTP quote API, including the same white PET prices, 28 selectable variants, auth, custom config, and comparison with a direct `quote()` module call |
@@ -188,7 +190,7 @@ Neither original PR changes `quote.cjs`, `tray-engine.cjs`, the reference parame
 ### Independently verified findings
 
 - Direct execution of the fetched `quote.cjs` / `tray-engine.cjs` at the original PR #3 head reproduced the white PET values above. Separate arithmetic reproduced the same unrounded values and rounding sequence.
-- The transparent PET sample, under the then-current public multiplier 1.08, reproduced 0.1305 untaxed, 0.1410 tax-inclusive, and a tax-inclusive total of 33840. With the current public multiplier 1.1 the same order is 0.1305 untaxed, 0.1436 tax-inclusive, and 34464.
+- The transparent PET sample, under the then-current public multiplier 1.08 and the then-current material price of 7 yuan/kg, reproduced 0.1305 untaxed, 0.1410 tax-inclusive, and a tax-inclusive total of 33840. With the public multiplier 1.1 and that same 7 yuan/kg price the order was 0.1305 untaxed, 0.1436 tax-inclusive, and 34464. After the 2026-12-06 price of 7.6 yuan/kg, the same order is 0.1395 untaxed, 0.1535 tax-inclusive, and 36840.
 - On 2026-11-06 the public tax multiplier in source was 1.08. As of 2026-11-11 the public multiplier is 1.1. The one-cavity machine override, zero margin defaults, continuous-sheet pricing and unconditional successful `pending_review` status were checked against source and are unchanged.
 - The locked Playwright packages require Node.js **20 or newer**; the original report's Node.js 18 instruction was incorrect.
 - The original PR's historical pass logs alone do not establish the outcome of the current verification run.

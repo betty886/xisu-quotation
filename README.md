@@ -57,7 +57,7 @@ node scripts/quote.cjs 订单.json
 node scripts/quote.cjs scripts/order.sample.json
 ```
 
-该示例为 PET 透明、阳模、0.8 mm、24 万件，预期未税单价 0.1305 元/件、含税单价 0.1436 元/件，状态 `pending_review`。命令默认读取技能目录下的 `assets/parameters.reference.json`。如需使用自己的参数文件，复制参考配置后修改，再指定文件路径：
+该示例为 PET 透明、阳模、0.8 mm、24 万件，预期未税单价 0.1395 元/件、含税单价 0.1535 元/件，状态 `pending_review`。命令默认读取技能目录下的 `assets/parameters.reference.json`。如需使用自己的参数文件，复制参考配置后修改，再指定文件路径：
 
 ```text
 node scripts/quote.cjs 订单.json 自己的参数.json

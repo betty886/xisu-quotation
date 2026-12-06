@@ -180,7 +180,7 @@ description: 用于吸塑制品报价、核价、排版与成本复核，以及�
 
 ## 5. 执行计算与核对
 
-在技能目录运行 `node scripts/quote.cjs 订单.json`，默认读取 `assets/parameters.reference.json`；自有配置需以该参考配置为基础复制修改，并作为第二个参数：`node scripts/quote.cjs 订单.json 自己的参数.json`。可执行 `node scripts/quote.cjs scripts/order.sample.json` 核对默认参数，PET透明示例预期未税0.1305、含税0.1436元/件，状态为 `pending_review`。脚本按计算规则完成排版、材料费、加工费、小单费与报价。教学参数文件是独立示例格式，不能当作脚本的参考配置直接使用。
+在技能目录运行 `node scripts/quote.cjs 订单.json`，默认读取 `assets/parameters.reference.json`；自有配置需以该参考配置为基础复制修改，并作为第二个参数：`node scripts/quote.cjs 订单.json 自己的参数.json`。可执行 `node scripts/quote.cjs scripts/order.sample.json` 核对默认参数，PET透明示例预期未税0.1395、含税0.1535元/件，状态为 `pending_review`。脚本按计算规则完成排版、材料费、加工费、小单费与报价。教学参数文件是独立示例格式，不能当作脚本的参考配置直接使用。
 使用十进制或精确单位处理档位边界、5 丝归整和金额取整。保留中间精度，只在规定的位置取整。
 记录本次实际执行的输入、关键中间值和结果，能够说明哪些数值已经运行核验。
 没有执行工具时，只能说明方法、整理输入或给出待核对公式；不得编造“已验证”的单价、金额或测试结果。
