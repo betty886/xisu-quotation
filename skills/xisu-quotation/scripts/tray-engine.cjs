@@ -109,19 +109,33 @@ const defaultRules={processingTiers:[]};
     return {direction:rotated?'B':'A',orientation:rotated?'旋转90°':'原方向',columns,rows,cavities:columns*rows,sheetLengthCm,sheetWidthCm,occupiedLengthCm:x,occupiedWidthCm:y,areaCm2:sheetLengthCm*sheetWidthCm,edgeCm,gapCm};
   }
   const shapeLabels={rectangle:'长方形 / 正方形',circle:'圆形',ellipse:'椭圆形',hexagon:'正六边形',triangle:'三角形',custom:'自定义异形'};
+  function shapeArea(shape, length, width, customArea) {
+    switch (shape) {
+      case 'rectangle': return length * width;
+      case 'circle': return Math.PI * length * length / 4;
+      case 'ellipse': return Math.PI * length * width / 4;
+      case 'hexagon': return 3 * Math.sqrt(3) * length * length / 8;
+      case 'triangle': return length * width / 2;
+      case 'custom': return customArea;
+      default: throw Error('请选择有效的产品形状。');
+    }
+  }
+  function weightArea(shape, length, width, customArea, moldType, height) {
+    const allowance = moldType === 'male' ? height / 3 : 0;
+    return shapeArea(shape, length + allowance, width + allowance, customArea);
+  }
   function productGeometry(input,length,width,errors) {
     const shape=blank(input.shape)?'rectangle':input.shape;
     if (!Object.prototype.hasOwnProperty.call(shapeLabels,shape)) {
       errors.push('请选择有效的产品形状。');
       return {shape,shapeLabel:'未知形状',areaCm2:null,layoutLengthCm:length,layoutWidthCm:width};
     }
-    let areaCm2,layoutLengthCm=length,layoutWidthCm=width;
-    if (shape==='rectangle') areaCm2=length*width;
-    else if (shape==='circle') {areaCm2=Math.PI*length*length/4;layoutWidthCm=length;}
-    else if (shape==='ellipse') areaCm2=Math.PI*length*width/4;
-    else if (shape==='hexagon') {areaCm2=3*Math.sqrt(3)*length*length/8;layoutWidthCm=Math.sqrt(3)*length/2;}
-    else if (shape==='triangle') areaCm2=length*width/2;
-    else areaCm2=number(input,'customAreaCm2','异形实际投影面积（cm²）',errors,{positive:true});
+    const customArea=shape==='custom'?number(input,'customAreaCm2','异形实际投影面积（cm²）',errors,{positive:true}):null;
+    const areaCm2=shapeArea(shape,length,width,customArea);
+    const layoutLengthCm=length;
+    let layoutWidthCm=width;
+    if (shape==='circle') layoutWidthCm=length;
+    if (shape==='hexagon') layoutWidthCm=Math.sqrt(3)*length/2;
     if (!(Number.isFinite(areaCm2)&&areaCm2>0)) errors.push('产品形状面积必须大于0。');
     return {shape,shapeLabel:shapeLabels[shape],areaCm2,layoutLengthCm,layoutWidthCm};
   }
@@ -229,8 +243,12 @@ const defaultRules={processingTiers:[]};
     const processingTier=areaPriced?{label:'植布固定加工费',baseFee:clothProcessing,increment:0,referenceFee:clothProcessing,effectiveFee:clothProcessing}:processingFeeForMaterial(adoptedCavities,material,rules.processingTiers||defaultRules.processingTiers);
     if (!processingTier) {e.push('当前排版数量没有唯一加工费档位（仅支持1–100个），请检查加工费参数。');return finiteResult(r);}
     r.thicknessSource=areaPriced?'area':thickness===null?'equivalent':'measured';
-    r.thicknessMm=areaPriced?null:thickness===null?weight/geometry.areaCm2/density*10:thickness;
-    if (!areaPriced&&thickness===null) r.warnings.push(`未填实测厚度：已按${geometry.shapeLabel}投影面积 ${geometry.areaCm2.toFixed(3)} cm²和单件克重反算估算厚度 ${r.thicknessMm.toFixed(3)} mm；该数值仅用于本次报价。`);
+    r.thicknessMm=thickness;
+    if (!areaPriced && thickness===null) {
+      r.weightAreaCm2=weightArea(geometry.shape,length,width,geometry.areaCm2,moldType,height);
+      r.thicknessMm=weight*10/(r.weightAreaCm2*density);
+      r.warnings.push(`按${geometry.shapeLabel}的反推面积 ${r.weightAreaCm2.toFixed(3)} cm² 和单件克重估算厚度 ${r.thicknessMm.toFixed(3)} mm，请实测复核。`);
+    }
     r.sheetAreaM2=layout.areaCm2/10000;
     r.theoreticalSheets=quantity/adoptedCavities/(1-reject/100);
     r.productionSheets=Math.ceil(r.theoreticalSheets);
@@ -287,4 +305,4 @@ const defaultRules={processingTiers:[]};
     return finiteResult(r);
   }
 
-module.exports={calculateTray};
+module.exports={calculateTray,weightArea};

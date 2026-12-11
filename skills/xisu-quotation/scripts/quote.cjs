@@ -1,6 +1,6 @@
 'use strict';
 const fs=require('fs'),path=require('path');
-const {calculateTray}=require('./tray-engine.cjs');
+const {calculateTray,weightArea}=require('./tray-engine.cjs');
 const {purchasePrice}=require('./purchase-price.cjs');
 const missing=x=>x===undefined||x===null||typeof x==='string'&&x.trim()==='';
 const n=(x,label,{zero=false}={})=>{if(typeof x==='boolean'||missing(x)||!Number.isFinite(Number(x))||(zero?Number(x)<0:Number(x)<=0))throw Error(`${label}须为有效${zero?'非负数':'正数'}。`);return Number(x)};
@@ -48,11 +48,10 @@ function flockWeightThickness(order,config){
  if(entries.length!==1)throw Error('材料与颜色参数缺失或重复，请核对。');
  if(!['finished','substrate'].includes(order.weight_basis))throw Error('请确认克重是植绒后成品还是植绒前裸片，并填写 weight_basis。');
  const length=n(order.length_cm,'长度'),weight=n(order.weight_g,'单件克重'),shape=order.shape||'rectangle';
- let area;
- if(shape==='circle')area=Math.PI*length*length/4;
- else if(shape==='hexagon')area=3*Math.sqrt(3)*length*length/8;
- else if(shape==='custom')area=n(order.custom_area_cm2,'实际投影面积');
- else {const width=n(order.width_cm,'宽度');if(shape==='rectangle')area=length*width;else if(shape==='ellipse')area=Math.PI*length*width/4;else if(shape==='triangle')area=length*width/2;else throw Error('请选择有效的产品形状。');}
+ const width=['circle','hexagon'].includes(shape)?length:n(order.width_cm,'宽度');
+ const customArea=shape==='custom'?n(order.custom_area_cm2,'异形实际面积'):null;
+ const mold=missing(order.mold_type)?'male':order.mold_type;
+ const area=weightArea(shape,length,width,customArea,mold,n(order.height_cm,'产品高度',{zero:true}));
  let density=entries[0].density_g_cm3;
  if(order.weight_basis==='substrate'){
   const base={'PVC植绒':'普通PVC','PS植绒':'PS','PET植绒':'PET'}[order.material];
@@ -60,7 +59,7 @@ function flockWeightThickness(order,config){
   if(!base||bare.length!==1)throw Error('裸基材参考比重缺失或重复，请核对。');
   density=bare[0].density_g_cm3;
  }
- return weight*10/(area*n(density,'参考比重'));
+ return {area,thickness:weight*10/(area*n(density,'参考比重'))};
 }
 function labelReview(result){
  if(!result||result.status==='blocked')return result;
@@ -75,16 +74,26 @@ function quote(order,config){
  let r;
  if(inferred){
   if(!missing(order.thickness_basis)&&order.thickness_basis!=='substrate')throw Error('植绒厚度须为裸基材厚度。');
-  const t=flockWeightThickness(order,config);
+  const {area,thickness:t}=flockWeightThickness(order,config);
   if(!Number.isFinite(t)||t<=0||t>100)throw Error('克重估算厚度无效，请核对。');
   r=quoteRaw({...order,measured_thickness_mm:t},config);
   if(r.status!=='blocked'){
+   r.calculation.weightAreaCm2=area;
    r.calculation.thicknessSource=order.weight_basis==='finished'?'flock_finished_equivalent':'flock_substrate_estimate';
    r.assumptions.push(order.weight_basis==='finished'?'按植绒参考比重和成品克重估算等效厚度，仅用于参考报价，不是裸基材厚度。':'按裸基材参考比重和裸片克重估算厚度，需实测复核。');
   }
  }else{
   r=quoteRaw(order,config);
   if(flocked&&missing(order.measured_thickness_mm)&&missing(order.weight_g)&&r.status!=='blocked')r.calculation.thicknessSource='heightReference';
+ }
+ if(r.calculation?.weightAreaCm2){
+  const calc=r.calculation;
+  if(calc.moldType==='female')calc.weightAreaNote='阴模按产品投影面积';
+  else if(calc.shape==='custom')calc.weightAreaNote='异形阳模按填写的面积，请确认已包含翻边';
+  else if(calc.shape==='circle')calc.weightAreaNote='阳模直径加一次高度的 1/3';
+  else if(calc.shape==='hexagon')calc.weightAreaNote='阳模长对角线加一次高度的 1/3';
+  else calc.weightAreaNote=calc.shape==='triangle'?'阳模底边和平面高各加一次产品高度的 1/3':'阳模长、宽各加一次高度的 1/3';
+  r.assumptions.push(calc.weightAreaNote+'，反推面积 '+Number(calc.weightAreaCm2.toFixed(4))+' cm²。');
  }
  return labelReview(r);
 }

@@ -143,6 +143,9 @@
     if (quote.thicknessSource !== 'not_required' && Number.isFinite(quote.thicknessMm)) {
       addSummaryRow(thicknessLabel(quote, payload), `${fmt(quote.thicknessMm, 3)} mm（${fmt(quote.thicknessMm * 100, 2)} 丝）`);
     }
+    if (Number.isFinite(quote.weightAreaCm2)) {
+      addSummaryRow('克重反推面积', `${fmt(quote.weightAreaCm2)} cm² · ${quote.weightAreaNote}`);
+    }
     const moldName = quote.moldType === 'female' ? '阴模' : '阳模';
     addSummaryRow('模具', `${moldName}${quote.moldDefaulted ? `（未填写，按${moldName}）` : ''}`);
     renderBreakdown(quote);

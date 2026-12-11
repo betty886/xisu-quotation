@@ -184,11 +184,37 @@ assert.equal(exactHeight.calculation.thicknessMm, 0.4);
 assert.equal(exactHeight.review_label, '初步报价、待复核');
 
 const weighed = quote({...whitePet, length_cm: 20, width_cm: 10, height_cm: 2, measured_thickness_mm: null, weight_g: 15}, config);
-const equivalent = 15 * 10 / (200 * 1.4);
+const maleWeighedArea = (20 + 2 / 3) * (10 + 2 / 3);
+const equivalent = 15 * 10 / (maleWeighedArea * 1.4);
 assert.ok(Math.abs(weighed.calculation.thicknessMm - equivalent) < 1e-12);
 assert.notEqual(weighed.calculation.thicknessMm, 0.55);
 assert.notEqual(weighed.calculation.thicknessMm, 0.5);
 assert.equal(weighed.review_label, '初步报价、待复核');
+
+// For 15 × 10 × 3 cm the male estimate uses 16 × 11 cm once;
+// ordinary layout, the real projected area and supplied thickness stay independent.
+for (const [shape, flatArea, maleArea] of [
+  ['rectangle', 150, 176],
+  ['ellipse', Math.PI * 150 / 4, Math.PI * 176 / 4],
+  ['triangle', 75, 88],
+  ['circle', Math.PI * 15 ** 2 / 4, Math.PI * 16 ** 2 / 4],
+  ['hexagon', 3 * Math.sqrt(3) * 15 ** 2 / 8, 3 * Math.sqrt(3) * 16 ** 2 / 8],
+  ['custom', 117, 117],
+]) {
+  const baseOrder = { ...whitePet, shape, length_cm:15, width_cm:10, height_cm:3,
+    custom_area_cm2: shape === 'custom' ? 117 : undefined, measured_thickness_mm:null, weight_g:10 };
+  for (const [mold, height, area] of [['male',3,maleArea], ['female',3,flatArea], ['male',0,flatArea]]) {
+    const order = { ...baseOrder, mold_type:mold, height_cm:height };
+    const inferred = quote(order, config).calculation;
+    const explicit = quote({ ...order, measured_thickness_mm:.47 }, config).calculation;
+    assert.ok(Math.abs(inferred.thicknessMm - 100 / (area * 1.4)) < 1e-12, shape + ' ' + mold + ' H=' + height);
+    assert.ok(Math.abs(inferred.weightAreaCm2 - area) < 1e-12);
+    if (shape === 'custom' && mold === 'male') assert.match(inferred.weightAreaNote, /包含翻边/);
+    assert.ok(Math.abs(inferred.productAreaCm2 - flatArea) < 1e-12);
+    assert.equal(explicit.thicknessMm, .47);
+    assert.deepEqual(inferred.layout, explicit.layout);
+  }
+}
 const measuredWins = quote({...whitePet, measured_thickness_mm: 0.47, weight_g: 999}, config);
 assert.equal(measuredWins.calculation.thicknessMm, 0.47);
 assert.equal(measuredWins.calculation.thicknessSource, 'measured');
@@ -246,8 +272,8 @@ assert.equal(flockMeasured.calculation.density, flock.density_g_cm3);
 assert.equal(flockMeasured.review_label, '初步报价、待复核');
 const substrate = quote({...flockOrder, weight_g: 15, weight_basis: 'substrate'}, config);
 const finished = quote({...flockOrder, weight_g: 15, weight_basis: 'finished'}, config);
-assert.ok(Math.abs(substrate.calculation.thicknessMm - 150 / (200 * bare.density_g_cm3)) < 1e-12);
-assert.ok(Math.abs(finished.calculation.thicknessMm - 150 / (200 * flock.density_g_cm3)) < 1e-12);
+assert.ok(Math.abs(substrate.calculation.thicknessMm - 150 / (maleWeighedArea * bare.density_g_cm3)) < 1e-12);
+assert.ok(Math.abs(finished.calculation.thicknessMm - 150 / (maleWeighedArea * flock.density_g_cm3)) < 1e-12);
 assert.ok(finished.calculation.thicknessMm < substrate.calculation.thicknessMm);
 assert.equal(substrate.calculation.materialPrice, flock.price_per_kg);
 assert.equal(finished.calculation.materialPrice, flock.price_per_kg);
