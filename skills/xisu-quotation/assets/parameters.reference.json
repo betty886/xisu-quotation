@@ -14,6 +14,17 @@
     "max_mold_length_mm": 860,
     "max_mold_width_mm": 760
   },
+  "small_batch_layout": {
+    "threshold_sheets": 500,
+    "max_length_cm": 100,
+    "max_width_cm": 66
+  },
+  "regular_aluminum_mold": {
+    "price_per_kg": 26,
+    "multiplier": 2,
+    "base_step_mm": 10,
+    "density_g_cm3": 2.8
+  },
   "materials": [
     {
       "material": "普通PVC",

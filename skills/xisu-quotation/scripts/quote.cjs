@@ -2,9 +2,43 @@
 const fs=require('fs'),path=require('path');
 const {calculateTray,weightArea}=require('./tray-engine.cjs');
 const {purchasePrice}=require('./purchase-price.cjs');
+const {moneyProduct}=require('./quote-arithmetic.cjs');
 const missing=x=>x===undefined||x===null||typeof x==='string'&&x.trim()==='';
 const n=(x,label,{zero=false}={})=>{if(typeof x==='boolean'||missing(x)||!Number.isFinite(Number(x))||(zero?Number(x)<0:Number(x)<=0))throw Error(`${label}须为有效${zero?'非负数':'正数'}。`);return Number(x)};
 function heightEstimate(name,height){const h=n(height,'高度');let v;if(/^(普通)?PVC|^PET|^触感PET|^镀金PET/.test(name))v=h*.1;else if(/^PS/.test(name))v=h*.1+.1;else if(/^PP/.test(name))v=(h*.1+.1)*1.1;else throw Error('材料没有对应高度估厚规则。');const x=Math.floor((v*100+1e-9)/5+.5)*.05;if(x<=0)throw Error('估算厚度归整为零，请核对。');return Number(x.toFixed(2));}
+const aluminumDefaults={price_per_kg:26,multiplier:2,base_step_mm:10,density_g_cm3:2.8};
+function wantsRegularAluminumMold(order){
+ if(!Object.prototype.hasOwnProperty.call(order,'quote_aluminum_mold')||missing(order.quote_aluminum_mold)||order.quote_aluminum_mold===false)return false;
+ if(order.quote_aluminum_mold===true)return true;
+ throw Error('quote_aluminum_mold 必须为 true 或 false。');
+}
+function aluminumParam(order,config,orderKey,configKey,label){
+ const fromOrder=order[orderKey], fromConfig=config.regular_aluminum_mold?.[configKey], fallback=aluminumDefaults[configKey];
+ if(!missing(fromOrder))return n(fromOrder,label);
+ if(!missing(fromConfig))return n(fromConfig,label);
+ return fallback;
+}
+function quoteRegularAluminumMold(order,config,result){
+ const heightCm=order.height_cm;
+ if(missing(heightCm)||typeof heightCm==='boolean'||!Number.isFinite(Number(heightCm))||Number(heightCm)<=0){
+  return {status:'blocked',errors:['核算普通吸塑机铝模需要正数产品高度，不能按 0 或缺失高度计算铝模。'],warnings:result.warnings||[]};
+ }
+ const layout=result.calculation?.layout;
+ if(!layout)return {status:'blocked',errors:['缺少最终排版结果，无法核算普通吸塑机铝模。']};
+ const edgeCm=n(config.machine?.total_edge_length_cm??4,'片材边料');
+ const moldLengthMm=(layout.sheetLengthCm-edgeCm)*10, moldWidthMm=(layout.sheetWidthCm-edgeCm)*10;
+ if(!(moldLengthMm>0&&moldWidthMm>0))return {status:'blocked',errors:['最终排版片材扣边料后的铝模长宽无效，请核对排版。']};
+ const price=aluminumParam(order,config,'aluminum_price_per_kg','price_per_kg','铝价');
+ const multiplier=aluminumParam(order,config,'aluminum_multiplier','multiplier','铝模报价倍数');
+ const baseStepMm=aluminumParam(order,config,'aluminum_base_step_mm','base_step_mm','铝模底部台阶');
+ const density=aluminumParam(order,config,'aluminum_density_g_cm3','density_g_cm3','铝密度');
+ const productHeightMm=Number(heightCm)*10;
+ const moldHeightMm=productHeightMm+baseStepMm;
+ const aluminumWeightKg=moldLengthMm*moldWidthMm*moldHeightMm/1_000_000*density;
+ const aluminumMoldQuote=moneyProduct([aluminumWeightKg,price,multiplier]);
+ if(!Number.isFinite(aluminumMoldQuote))return {status:'blocked',errors:['普通吸塑机铝模报价超出有效范围，请核对尺寸与参数。']};
+ return {kind:'regular',moldType:result.calculation.moldType,sheetLengthCm:layout.sheetLengthCm,sheetWidthCm:layout.sheetWidthCm,edgeCm,moldLengthMm,moldWidthMm,productHeightMm,baseStepMm,moldHeightMm,density,aluminumWeightKg,aluminumPricePerKg:price,multiplier,aluminumMoldQuote,note:'普通吸塑机铝模按最终排版片材扣每方向边料后的排模区计算长宽，总高按产品实际高度加底部台阶；不加件间 15 mm，也不加每边 20 mm。工位机铝模水路密封留边（gapMm:15 / edgeMm:20）不适用于本算法。'};
+}
 function quoteRaw(order,config){
  if(!order||typeof order!=='object'||Array.isArray(order))throw Error('订单须为JSON对象。');
  const machine=config.machine,cloth=order.material==='植布';if(!machine||!Array.isArray(config.materials)||!Array.isArray(config.processing_tiers)||!Array.isArray(config.small_order_tiers))throw Error('参数文件缺少机器、材料或费用档位；请使用参考参数格式。');
@@ -24,7 +58,8 @@ function quoteRaw(order,config){
  }
  if(!cloth&&missing(thickness)&&!missing(weight))assumed.push('厚度按净重反推，为估算值。');
  const quantityRules=config.small_order_tiers.map((t,i)=>({name:'小单费档'+(i+1),material:'全部材料',min:t.min_sheets_inclusive===0?1:t.min_sheets_inclusive,max:t.max_sheets_exclusive===null?1000000000:t.max_sheets_exclusive-1,fee:t.fee,status:'已确认'}));
- const rules={materials:[{name:order.material,density,processingPerSheet:base,taxFactor:tax,status:'已确认'}],prices:[{material:order.material,color:order.color,price,basis:'直接使用颜色原料价',status:'已确认'}],processingTiers:config.processing_tiers.map(t=>({min:t.min_cavities,max:t.max_cavities,fee:.6+t.surcharge_per_sheet,status:'已确认'})),quantityRules,layout:{maxLengthCm:machine.max_length_cm,maxWidthCm:machine.max_width_cm,edgeCm:machine.total_edge_length_cm,gapCm:machine.gap_cm,status:'已确认'},freight:{status:'已确认'},source:{notice:config.notice||'参数为参考值，使用前请核对。'}};
+ const smallBatch=config.small_batch_layout||{};
+ const rules={materials:[{name:order.material,density,processingPerSheet:base,taxFactor:tax,status:'已确认'}],prices:[{material:order.material,color:order.color,price,basis:'直接使用颜色原料价',status:'已确认'}],processingTiers:config.processing_tiers.map(t=>({min:t.min_cavities,max:t.max_cavities,fee:.6+t.surcharge_per_sheet,status:'已确认'})),quantityRules,layout:{maxLengthCm:machine.max_length_cm,maxWidthCm:machine.max_width_cm,edgeCm:machine.total_edge_length_cm,gapCm:machine.gap_cm,smallBatchThresholdSheets:smallBatch.threshold_sheets??500,smallBatchMaxLengthCm:smallBatch.max_length_cm??100,smallBatchMaxWidthCm:smallBatch.max_width_cm??66,status:'已确认'},freight:{status:'已确认'},source:{notice:config.notice||'参数为参考值，使用前请核对。'}};
  const pt=order.pass_through||{}, freight=pt.freight||{mode:'pickup'}, mode=freight.mode||'pickup';if(!['pickup','manual','volume'].includes(mode))throw Error('运费方式只支持 pickup、manual、volume。');if(mode==='volume'){
   for(const key of ['pieces_per_box','carton_length_cm','carton_width_cm','carton_height_cm','rate_per_m3'])n(freight[key],key,{zero:key==='rate_per_m3'});
   Object.assign(rules.freight,{cartonLengthCm:freight.carton_length_cm,cartonWidthCm:freight.carton_width_cm,cartonHeightCm:freight.carton_height_cm,ratePerM3:freight.rate_per_m3});
@@ -71,6 +106,10 @@ function labelReview(result){
 }
 function quote(order,config){
  const flocked=String(order?.material||'').includes('植绒'), inferred=flocked&&missing(order.measured_thickness_mm)&&!missing(order.weight_g);
+ const aluminumRequested=order&&typeof order==='object'&&!Array.isArray(order)?wantsRegularAluminumMold(order):false;
+ if(aluminumRequested&&(missing(order.height_cm)||typeof order.height_cm==='boolean'||!Number.isFinite(Number(order.height_cm))||Number(order.height_cm)<=0)){
+  return labelReview({status:'blocked',errors:['核算普通吸塑机铝模需要正数产品高度，不能按 0 或缺失高度计算铝模。']});
+ }
  let r;
  if(inferred){
   if(!missing(order.thickness_basis)&&order.thickness_basis!=='substrate')throw Error('植绒厚度须为裸基材厚度。');
@@ -95,8 +134,25 @@ function quote(order,config){
   else calc.weightAreaNote=calc.shape==='triangle'?'阳模底边和平面高各加一次产品高度的 1/3':'阳模长、宽各加一次高度的 1/3';
   r.assumptions.push(calc.weightAreaNote+'，反推面积 '+Number(calc.weightAreaCm2.toFixed(4))+' cm²。');
  }
+ if(r.status!=='blocked'&&r.calculation){
+  r.warnings=[...(r.calculation.warnings||[])];
+  r.small_batch_shrink_applied=Boolean(r.calculation.smallBatchShrinkApplied);
+  r.small_batch_shrink_fallback=Boolean(r.calculation.smallBatchShrinkFallback);
+  r.full_sheet_cavities=r.calculation.fullSheetCavities;
+  r.full_sheet_equivalent_sheets=r.calculation.fullSheetEquivalentSheets;
+  r.layout_limit_length_cm=r.calculation.layoutLimitLengthCm;
+  r.layout_limit_width_cm=r.calculation.layoutLimitWidthCm;
+ }
+ if(aluminumRequested){
+  if(r.status==='blocked')return labelReview(r);
+  const mold=quoteRegularAluminumMold(order,config,r);
+  if(mold.status==='blocked')return labelReview(mold);
+  r.aluminum_mold=mold;
+  r.warnings=[...(r.warnings||[]),mold.note];
+  r.assumptions=[...(r.assumptions||[]),`普通吸塑机铝模参考报价 ${mold.aluminumMoldQuote.toFixed(2)} 元，未计入产品单价；工位机铝模请走工位机水路密封留边规则。`];
+ }
  return labelReview(r);
 }
 async function quoteWithFlockWeight(order,config){return quote(order,config);}
 if(require.main===module){(async()=>{try{const [orderFile,configFile]=process.argv.slice(2);if(!orderFile)throw Error('用法：node scripts/quote.cjs 订单.json [参数.json]');const order=JSON.parse(fs.readFileSync(orderFile,'utf8')),config=JSON.parse(fs.readFileSync(configFile||path.join(__dirname,'../assets/parameters.reference.json'),'utf8'));const result=await quoteWithFlockWeight(order,config);console.log(JSON.stringify(result,null,2));if(result.status==='blocked')process.exitCode=2;}catch(e){console.error(JSON.stringify({status:'blocked',errors:[e.message]}));process.exitCode=2;}})();}
-module.exports={quote,quoteWithFlockWeight,heightEstimate};
+module.exports={quote,quoteWithFlockWeight,heightEstimate,quoteRegularAluminumMold};

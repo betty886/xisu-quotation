@@ -14,6 +14,7 @@ const machineForColumns = columns => {
   const next = structuredClone(config);
   const pitch = 11;
   next.machine = {...next.machine, max_length_cm: 4 + pitch * columns, max_width_cm: 4 + pitch};
+  next.small_batch_layout = {threshold_sheets: 1e-9, max_length_cm: 100, max_width_cm: 66};
   return next;
 };
 const square = (columns, extra = {}) => quote({
@@ -74,11 +75,12 @@ assert.equal(withDefect.calculation.smallOrderFee, 300);
 
 const whitePet = {
   shape: 'rectangle', length_cm: 17.5, width_cm: 7.5, height_cm: 4, mold_type: 'male',
-  material: 'PET', color: '白色', quantity: 10000, measured_thickness_mm: 0.4, tax_included: true
+  material: 'PET', color: '白色', quantity: 15000, measured_thickness_mm: 0.4, tax_included: true
 };
 const pet = quote(whitePet, config);
 assert.equal(pet.status, 'pending_review');
 assert.equal(pet.review_label, null);
+assert.equal(pet.calculation.smallBatchShrinkApplied, false);
 assert.equal(pet.calculation.layout.orientation, '原方向');
 assert.equal(pet.calculation.layout.cavities, 30);
 assert.deepEqual(pet.calculation.alternatives.map(item => item.cavities), [30, 30]);
@@ -87,7 +89,7 @@ assert.deepEqual([pet.calculation.layout.sheetLengthCm, pet.calculation.layout.s
 assert.ok(pet.calculation.layout.sheetLengthCm <= 126 && pet.calculation.layout.sheetWidthCm <= 76);
 assert.equal(pet.calculation.layout.edgeCm, 4);
 assert.equal(pet.calculation.sheetProcessingCost, 1.4);
-assert.equal(pet.calculation.smallOrderFee, 500);
+assert.equal(pet.calculation.smallOrderFee, 300);
 assert.equal(pet.calculation.materialPrice, 6.7);
 assert.equal(pet.calculation.density, 1.4);
 assert.equal(config.minimum_margin_rate, 0);
@@ -95,10 +97,10 @@ assert.equal(pet.calculation.targetMargin, 0);
 assert.equal(pet.calculation.minMargin, 0);
 assert.equal(pet.calculation.materialTaxFactor, 1.1);
 assert.equal(pet.calculation.taxFactor, 1.1);
-assert.equal(pet.untaxed_unit, 0.1985);
-assert.equal(pet.taxed_unit, 0.2184);
-assert.equal(pet.untaxed_total, 1985);
-assert.equal(pet.taxed_total, 2184);
+assert.equal(pet.untaxed_unit, 0.1685);
+assert.equal(pet.taxed_unit, 0.1854);
+assert.equal(pet.untaxed_total, 2527.5);
+assert.equal(pet.taxed_total, 2781);
 assert.equal(pet.taxed_total, Math.round(pet.taxed_unit * whitePet.quantity * 100) / 100);
 assert.equal(pet.untaxed_total, Math.round(pet.untaxed_unit * whitePet.quantity * 100) / 100);
 const rawUntaxed = pet.calculation.pricedCostTotal / whitePet.quantity;
@@ -111,8 +113,8 @@ assert.equal(Math.round(pet.taxed_total * 100), pet.taxed_total * 100);
 const untaxed = quote({...whitePet, tax_included: false}, config);
 assert.equal(untaxed.calculation.taxFactor, 1);
 assert.equal(untaxed.calculation.materialTaxFactor, 1.1);
-assert.equal(untaxed.untaxed_unit, 0.1985);
-assert.equal(untaxed.taxed_unit, 0.2184);
+assert.equal(untaxed.untaxed_unit, 0.1685);
+assert.equal(untaxed.taxed_unit, 0.1854);
 assert.equal(untaxed.selected, '未税');
 
 // Synthetic in-memory override only; the public reference profile stays at 1.1.
@@ -148,8 +150,9 @@ assert.notEqual(roundedUp.unit, Math.round(roundedUp.raw * 10000) / 10000);
 
 const rotated = quote({
   shape: 'rectangle', length_cm: 20, width_cm: 8, height_cm: 2, mold_type: 'male',
-  material: 'PET', color: '白色', quantity: 10000, measured_thickness_mm: 0.4, tax_included: true
+  material: 'PET', color: '白色', quantity: 18000, measured_thickness_mm: 0.4, tax_included: true
 }, config);
+assert.equal(rotated.calculation.smallBatchShrinkApplied, false);
 assert.equal(rotated.calculation.layout.orientation, '旋转90°');
 assert.equal(rotated.calculation.layout.cavities, 36);
 assert.ok(rotated.calculation.alternatives.some(item => item.orientation === '原方向' && item.cavities === 35));
@@ -362,9 +365,9 @@ const settlementOrder = {
   height_cm: 2, measured_thickness_mm: .4, purchase_weight_kg: 650, quantity: 1225, tax_included: false,
 };
 const halfCentNet = quote(settlementOrder, config);
-assert.deepEqual([halfCentNet.untaxed_unit, halfCentNet.untaxed_total], [.5810, 711.73]);
+assert.deepEqual([halfCentNet.untaxed_unit, halfCentNet.untaxed_total], [.5968, 731.08]);
 const halfCentTaxed = quote({ ...settlementOrder, quantity: 507, tax_included: true }, config);
-assert.deepEqual([halfCentTaxed.taxed_unit, halfCentTaxed.taxed_total], [1.2750, 646.43]);
+assert.deepEqual([halfCentTaxed.taxed_unit, halfCentTaxed.taxed_total], [1.2923, 655.2]);
 for (const [rate, fee] of [[23.25, 4.19], [16.75, 3.02]]) {
   const freight = { mode: 'volume', pieces_per_box: 320, carton_length_cm: 50, carton_width_cm: 40, carton_height_cm: 30, rate_per_m3: rate };
   const q = quote({ ...settlementOrder, quantity: 641, pass_through: { mold_fee: 900, freight } }, config);

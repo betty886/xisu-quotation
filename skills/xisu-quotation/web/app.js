@@ -17,7 +17,7 @@
   const currentVariant = () => variants.get($('variant').value);
   const fmt = (number, digits = 2) => Number(number).toLocaleString('zh-CN', {minimumFractionDigits: digits, maximumFractionDigits: digits});
   const numericFields = ['length', 'width', 'height', 'quantity', 'thickness', 'weight', 'purchase-weight'];
-  const apiFieldIds = {variantId: 'variant', thicknessMm: 'thickness', weightG: 'weight', weightBasis: 'flock-weight-basis', moldType: 'mold-male', length: 'length', width: 'width', height: 'height', quantity: 'quantity', shape: 'shape', taxIncluded: 'tax-label', purchaseWeightKg: 'purchase-weight'};
+  const apiFieldIds = {variantId: 'variant', thicknessMm: 'thickness', weightG: 'weight', weightBasis: 'flock-weight-basis', moldType: 'mold-male', length: 'length', width: 'width', height: 'height', quantity: 'quantity', shape: 'shape', taxIncluded: 'tax-label', purchaseWeightKg: 'purchase-weight', quoteAluminumMold: 'quote-aluminum-mold'};
 
   function invalidate() {
     state.sequence++;
@@ -52,7 +52,8 @@
       quantity: $('quantity').value.trim(),
       ...(selected('moldType') ? {moldType: selected('moldType')} : {}),
       shape: $('shape').value,
-      taxIncluded: selected('taxMode') !== 'untax'
+      taxIncluded: selected('taxMode') !== 'untax',
+      quoteAluminumMold: Boolean($('quote-aluminum-mold')?.checked)
     };
     if (!['circle', 'hexagon'].includes(payload.shape)) payload.width = $('width').value.trim();
     if (currentVariant()?.allowsPurchaseWeight) payload.purchaseWeightKg = $('purchase-weight').value.trim();
@@ -76,6 +77,7 @@
       if (!value) return {field, message: `请填写${labels[field]}。`};
       const valid = /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(value) && Number.isFinite(Number(value));
       if (!valid || (field === 'height' ? Number(value) < 0 : Number(value) <= 0)) return {field, message: `${labels[field]}须为${field === 'height' ? '不小于 0 的数字' : '大于 0 的数字'}。`};
+      if (field === 'height' && payload.quoteAluminumMold && Number(value) <= 0) return {field, message: '核算普通吸塑机铝模时，高度须为大于 0 的数字。'};
       if (field === 'quantity' && !Number.isSafeInteger(Number(value))) return {field, message: '订购数量请填写整数，例如 10000。'};
     }
     if (currentVariant().material.includes('植绒') && payload.weightG && !['finished', 'substrate'].includes(payload.weightBasis)) return {field: 'weightBasis', message: '请选择植绒克重的称重阶段。'};
@@ -148,6 +150,8 @@
     }
     const moldName = quote.moldType === 'female' ? '阴模' : '阳模';
     addSummaryRow('模具', `${moldName}${quote.moldDefaulted ? `（未填写，按${moldName}）` : ''}`);
+    addSummaryRow('排版上限', quote.smallBatchShrinkApplied ? `小批量缩版 ${fmt(quote.layoutLimitLengthCm, 0)} × ${fmt(quote.layoutLimitWidthCm, 0)} cm（满版折合 ${fmt(quote.fullSheetEquivalentSheets, 4)} 张）` : quote.smallBatchShrinkFallback ? `缩版回退满版（满版折合 ${fmt(quote.fullSheetEquivalentSheets, 4)} 张）` : `满版 ${fmt(quote.layoutLimitLengthCm, 0)} × ${fmt(quote.layoutLimitWidthCm, 0)} cm`);
+    if (quote.aluminumMold) addSummaryRow('普通吸塑机铝模', `${fmt(quote.aluminumMold.moldLengthMm, 1)} × ${fmt(quote.aluminumMold.moldWidthMm, 1)} × ${fmt(quote.aluminumMold.moldHeightMm, 1)} mm，${fmt(quote.aluminumMold.aluminumWeightKg, 3)} kg，参考 ${fmt(quote.aluminumMold.aluminumMoldQuote)} 元`);
     renderBreakdown(quote);
     $('spec-summary').hidden = false;
     $('result-notes').replaceChildren(...quote.notes.map(paragraph));
@@ -230,6 +234,10 @@
     $('weight-mode-option').hidden = false;
     $('flock-weight-basis-field').hidden = !(flocked && mode === 'weight');
     $('measurement-field').hidden = Boolean(cloth);
+    if ($('aluminum-mold-field')) {
+      $('aluminum-mold-field').hidden = Boolean(cloth);
+      if (cloth) $('quote-aluminum-mold').checked = false;
+    }
     $('thickness-field').hidden = mode !== 'thickness';
     $('weight-field').hidden = mode !== 'weight';
     $('thickness-label').textContent = flocked ? '裸基材厚度' : '原片厚度';
@@ -281,6 +289,7 @@
     if (target.name === 'dimensionUnit') convertUnits();
     if (target.id === 'shape') updateShape();
     if (!target.matches('input[type="text"]')) schedule();
+    if (target.id === 'quote-aluminum-mold') schedule();
   });
   form.addEventListener('submit', event => { event.preventDefault(); calculate(true); });
   numericFields.forEach(id => $(id).addEventListener('focus', event => event.target.select()));
