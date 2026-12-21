@@ -17,7 +17,7 @@ const staticFiles = new Map([
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/mold-guide.svg', ['mold-guide.svg', 'image/svg+xml']]
 ]);
-const allowedFields = new Set(['variantId','length','width','height','dimensionUnit','quantity','thicknessMm','weightG','weightBasis','moldType','shape','taxIncluded','purchaseWeightKg']);
+const allowedFields = new Set(['variantId','length','width','height','dimensionUnit','quantity','thicknessMm','weightG','weightBasis','moldType','shape','taxIncluded','purchaseWeightKg','quoteAluminumMold']);
 const publicFiles = new Map([
   ['/login.js', ['login.js', 'text/javascript; charset=utf-8']],
   ['/login.html', ['login.html', 'text/html; charset=utf-8']],
@@ -69,11 +69,15 @@ async function calculate(payload, config, options={}) {
   const weight=num(payload.weightG,'单件克重','weightG',{optional:true,max:1000000});
   const purchaseWeight=selected.allowsPurchaseWeight?num(payload.purchaseWeightKg,'本批采购重量','purchaseWeightKg',{optional:true}):null;
   const taxIncluded=payload.taxIncluded !== false;
+  if (Object.prototype.hasOwnProperty.call(payload,'quoteAluminumMold') && typeof payload.quoteAluminumMold !== 'boolean') throw new RequestError('是否核算普通吸塑机铝模必须明确选择。','quoteAluminumMold');
+  const quoteAluminumMold=payload.quoteAluminumMold===true;
+  if(quoteAluminumMold && !(h>0)) throw new RequestError('核算普通吸塑机铝模需要正数产品高度，不能按 0 计算铝模。','height');
   if(selected.material.includes('植绒') && thickness===null && weight!==null && !['finished','substrate'].includes(payload.weightBasis))throw new RequestError('请选择植绒克重的称重阶段。','weightBasis');
   const order={material:selected.material,color:selected.color,shape,length_cm:l/div,width_cm:w===null?undefined:w/div,height_cm:h/div,quantity,
     ...(moldMissing?{}:{mold_type:payload.moldType}),
     ...(purchaseWeight===null?{}:{purchase_weight_kg:purchaseWeight}),
-    ...(thickness!==null?{measured_thickness_mm:thickness}:{}), ...(weight!==null?{weight_g:weight}:{}), ...(selected.material.includes('植绒')&&thickness===null&&weight!==null?{weight_basis:payload.weightBasis}:{}),tax_included:taxIncluded};
+    ...(thickness!==null?{measured_thickness_mm:thickness}:{}), ...(weight!==null?{weight_g:weight}:{}), ...(selected.material.includes('植绒')&&thickness===null&&weight!==null?{weight_basis:payload.weightBasis}:{}),tax_included:taxIncluded,
+    ...(quoteAluminumMold?{quote_aluminum_mold:true}:{})};
   let result;
   try { result=await quoteWithFlockWeight(order,config); } catch(e) {throw new RequestError(e.message);}
   if(result.status==='blocked'||![result.taxed_unit,result.untaxed_unit,result.taxed_total].every(x=>typeof x==='number'&&Number.isFinite(x)&&x>0)) throw new RequestError(result.errors?.join('；')||'该规格暂无法自动报价，请核对输入。');
@@ -96,7 +100,12 @@ async function calculate(payload, config, options={}) {
     const {weightText,weightSource,tier,pricePerKg}=calc.procurement;
     notes.push(`采购重量${weightSource==='actual'?'按输入':'按排版估算'} ${weightText} kg，采用「${tier}」价格，材料单价 ${pricePerKg.toFixed(2)} 元/kg。`);
   }
+  if(calc.smallBatchShrinkApplied)notes.push(`小批量缩版：满版折合 ${calc.fullSheetEquivalentSheets.toFixed(4)} 张，排版上限收窄至 ${calc.layoutLimitLengthCm} × ${calc.layoutLimitWidthCm} cm。`);
+  else if(calc.smallBatchShrinkFallback)notes.push(`小批量缩版回退满版：单件在 100 × 66 cm 上限内排不下。满版折合 ${calc.fullSheetEquivalentSheets.toFixed(4)} 张。`);
+  if(result.aluminum_mold)notes.push(`普通吸塑机铝模 ${result.aluminum_mold.moldLengthMm} × ${result.aluminum_mold.moldWidthMm} × ${result.aluminum_mold.moldHeightMm} mm，参考报价 ${result.aluminum_mold.aluminumMoldQuote.toFixed(2)} 元，未计入产品单价。工位机铝模水路密封留边不适用。`);
   return {referenceUnitPrice:result.taxed_unit,untaxedUnitPrice:result.untaxed_unit,total:result.taxed_total,untaxedTotal:result.untaxed_total,quotedTotal:taxIncluded?result.taxed_total:result.untaxed_total,quantity,currency:'CNY',taxIncluded,thicknessSource,thicknessMm,reviewLabel:result.review_label,assumptions:result.assumptions,moldType:calc.moldType,moldDefaulted:Boolean(result.mold_defaulted),
+    smallBatchShrinkApplied:Boolean(calc.smallBatchShrinkApplied),smallBatchShrinkFallback:Boolean(calc.smallBatchShrinkFallback),fullSheetCavities:calc.fullSheetCavities,fullSheetEquivalentSheets:calc.fullSheetEquivalentSheets,layoutLimitLengthCm:calc.layoutLimitLengthCm,layoutLimitWidthCm:calc.layoutLimitWidthCm,
+    ...(result.aluminum_mold?{aluminumMold:result.aluminum_mold}:{}),
     layout:{orientation:layout.orientation,columns:layout.columns,rows:layout.rows,theoreticalCavities:layout.cavities,adoptedCavities:adopted,cavitySource:calc.cavitySource,sheetLengthCm:layout.sheetLengthCm,sheetWidthCm:layout.sheetWidthCm,occupiedLengthCm:layout.occupiedLengthCm,occupiedWidthCm:layout.occupiedWidthCm,areaCm2:layout.areaCm2,alternatives:(calc.alternatives||[]).map(item=>({orientation:item.orientation,cavities:item.cavities,sheetLengthCm:item.sheetLengthCm,sheetWidthCm:item.sheetWidthCm,areaCm2:item.areaCm2}))},
     taxMultiplier:calc.materialTaxFactor,
     ...(thicknessSource==='weight_estimate'?{weightAreaCm2:calc.weightAreaCm2,weightAreaNote:calc.weightAreaNote}:{}),

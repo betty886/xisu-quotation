@@ -201,6 +201,9 @@ const defaultRules={processingTiers:[]};
     const settings={};
     for (const [key,label,positive] of [['maxLengthCm','最大片材长度',true],['maxWidthCm','最大片材宽度',true],['edgeCm','两端边料合计',false],['gapCm','产品间距',false]]) settings[key]=number(layoutRules,key,`主档${label}`,e,positive?{positive:true}:{min:0});
     if(areaPriced){settings.maxLengthCm=Math.min(settings.maxLengthCm,110);settings.maxWidthCm=Math.min(settings.maxWidthCm,70);r.warnings.push('植布整张片材上限：长110cm、宽70cm，包含出血位与边料。');}
+    const smallBatchThreshold=number(layoutRules,'smallBatchThresholdSheets','小批量缩版张数阈值',e,{positive:true,fallback:500});
+    const smallBatchMaxLength=number(layoutRules,'smallBatchMaxLengthCm','小批量片材长度上限',e,{positive:true,fallback:100});
+    const smallBatchMaxWidth=number(layoutRules,'smallBatchMaxWidthCm','小批量片材宽度上限',e,{positive:true,fallback:66});
     if (settings.edgeCm >= settings.maxLengthCm || settings.edgeCm >= settings.maxWidthCm) e.push('两端边料必须小于片材的长和宽。');
     const activeQuantity=rules.quantityRules.filter(q=>q && q.status==='已确认' && (q.material==='全部材料'||q.material===input.material));
     const quantityRows=activeQuantity.map(q=>({
@@ -231,11 +234,43 @@ const defaultRules={processingTiers:[]};
     const ratePerM3=volumeMode?(legacyBoxPrice!==null&&cartonVolume>0?legacyBoxPrice/cartonVolume:configuredRate):null;
     const manualFreight=mode==='手填'?number(input,'freightTotal','手填整单运费',e,{min:0}):null;
     if (e.length) return finiteResult(r);
-    const alternatives=[candidate(geometry.layoutLengthCm,geometry.layoutWidthCm,r.layoutAllowanceCm,settings,false),...(areaPriced?[]:[candidate(geometry.layoutLengthCm,geometry.layoutWidthCm,r.layoutAllowanceCm,settings,true)])];
-    r.alternatives=alternatives;
-    r.layout=alternatives.slice().sort((a,b)=>b.cavities-a.cavities || a.areaCm2-b.areaCm2)[0];
+    const pickLayout=(layoutSettings)=>{
+      const alternatives=[candidate(geometry.layoutLengthCm,geometry.layoutWidthCm,r.layoutAllowanceCm,layoutSettings,false),...(areaPriced?[]:[candidate(geometry.layoutLengthCm,geometry.layoutWidthCm,r.layoutAllowanceCm,layoutSettings,true)])];
+      return {alternatives,layout:alternatives.slice().sort((a,b)=>b.cavities-a.cavities || a.areaCm2-b.areaCm2)[0]};
+    };
+    const layoutFits=(item,layoutSettings)=>item.cavities>=1 && Number.isSafeInteger(item.cavities) && item.sheetLengthCm<=layoutSettings.maxLengthCm+1e-9 && item.sheetWidthCm<=layoutSettings.maxWidthCm+1e-9;
+    const fullPick=pickLayout(settings);
+    r.alternatives=fullPick.alternatives;
+    r.layout=fullPick.layout;
+    r.fullSheetCavities=fullPick.layout.cavities;
+    r.fullSheetEquivalentSheets=fullPick.layout.cavities>=1?quantity/fullPick.layout.cavities:null;
+    r.smallBatchShrinkApplied=false;
+    r.smallBatchShrinkFallback=false;
+    r.layoutLimitLengthCm=settings.maxLengthCm;
+    r.layoutLimitWidthCm=settings.maxWidthCm;
+    r.fullSheetMaxLengthCm=settings.maxLengthCm;
+    r.fullSheetMaxWidthCm=settings.maxWidthCm;
+    if (!areaPriced && layoutFits(fullPick.layout,settings) && r.fullSheetEquivalentSheets<smallBatchThreshold) {
+      const shrinkSettings={...settings,maxLengthCm:Math.min(settings.maxLengthCm,smallBatchMaxLength),maxWidthCm:Math.min(settings.maxWidthCm,smallBatchMaxWidth)};
+      const limitsChanged=shrinkSettings.maxLengthCm<settings.maxLengthCm-1e-12 || shrinkSettings.maxWidthCm<settings.maxWidthCm-1e-12;
+      if (limitsChanged) {
+        const shrunk=pickLayout(shrinkSettings);
+        if (layoutFits(shrunk.layout,shrinkSettings)) {
+          r.alternatives=shrunk.alternatives;
+          r.layout=shrunk.layout;
+          r.smallBatchShrinkApplied=true;
+          r.layoutLimitLengthCm=shrinkSettings.maxLengthCm;
+          r.layoutLimitWidthCm=shrinkSettings.maxWidthCm;
+          r.warnings.push(`小批量缩版：满版 ${settings.maxLengthCm} × ${settings.maxWidthCm} cm 折合 ${r.fullSheetEquivalentSheets.toFixed(4)} 张，不足 ${smallBatchThreshold} 张，排版上限收窄至 ${shrinkSettings.maxLengthCm} × ${shrinkSettings.maxWidthCm} cm 后重新排版。`);
+        } else {
+          r.smallBatchShrinkFallback=true;
+          r.warnings.push(`小批量缩版回退：单件在 ${smallBatchMaxLength} × ${smallBatchMaxWidth} cm（扣每方向 ${settings.edgeCm} cm 边料后排模区 ${(smallBatchMaxLength-settings.edgeCm)} × ${(smallBatchMaxWidth-settings.edgeCm)} cm）内排不下，回退满版 ${settings.maxLengthCm} × ${settings.maxWidthCm} cm。满版折合 ${r.fullSheetEquivalentSheets.toFixed(4)} 张。`);
+        }
+      }
+    }
     const layout=r.layout;
-    if (layout.cavities<1 || !Number.isSafeInteger(layout.cavities) || layout.sheetLengthCm>settings.maxLengthCm+1e-9 || layout.sheetWidthCm>settings.maxWidthCm+1e-9) {e.push('产品无法在片材尺寸内有效排版，请核对尺寸。');return finiteResult(r);}
+    const activeSettings=r.smallBatchShrinkApplied?{...settings,maxLengthCm:r.layoutLimitLengthCm,maxWidthCm:r.layoutLimitWidthCm}:settings;
+    if (!layoutFits(layout,activeSettings)) {e.push('产品无法在片材尺寸内有效排版，请核对尺寸。');return finiteResult(r);}
     const adoptedCavities=layout.cavities;
     r.theoreticalCavities=layout.cavities;
     r.adoptedCavities=layout.cavities;

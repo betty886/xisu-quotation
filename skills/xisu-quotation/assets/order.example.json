@@ -14,6 +14,7 @@
   "defect_rate": 0,
   "extra_margin_rate": 0,
   "tax_included": true,
+  "quote_aluminum_mold": false,
   "pass_through": {
     "mold_fee": 300,
     "packaging_fee": 120,
